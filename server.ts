@@ -1,0 +1,443 @@
+import 'dotenv/config';
+import crypto from 'crypto';
+import path from 'path';
+import express from 'express';
+import multer from 'multer';
+import { createServer as createViteServer } from 'vite';
+import {
+  clearSessionCookie,
+  extractAuthUser,
+  hashPassword,
+  requireAuth,
+  setSessionCookie,
+  signSessionToken,
+  toPublicUser,
+  verifyCsrfOnCookieMutation,
+  verifyPassword,
+  type AuthenticatedRequest,
+} from './server/auth.ts';
+import {
+  createUser,
+  deleteConversationForUser,
+  findUserByEmail,
+  listUserConversations,
+  updateConversationForUser,
+  updateUser,
+  upsertConversationForUser,
+} from './server/storage.ts';
+import { normalizeAiError } from './server/ai/client.ts';
+import {
+  assemblePreviewHtml,
+  converseStream,
+  converseWithAssistant,
+  type ChatTurnInput,
+} from './server/ai/providers/textProvider.ts';
+import { imageProvider } from './server/ai/providers/imageProvider.ts';
+import type { ChatMessage } from './src/types/ai.ts';
+
+const PORT = Number(process.env.PORT) || 3000;
+
+const pdfUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 10 * 1024 * 1024,
+  },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (file.mimetype === 'application/pdf' || ext === '.pdf') {
+      cb(null, true);
+    } else {
+      cb(new Error('Only PDF files (.pdf) are supported.'));
+    }
+  },
+});
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '6mb' }));
+
+  // --- Health & Capabilities ---
+  app.get('/api/health', (_req, res) => {
+    const hasGeminiKey =
+      Boolean(process.env.GEMINI_API_KEY?.trim()) &&
+      process.env.GEMINI_API_KEY?.trim() !== 'MY_GEMINI_API_KEY';
+
+    res.json({
+      ok: true,
+      capabilities: {
+        chat: hasGeminiKey,
+        router: hasGeminiKey,
+        website: hasGeminiKey,
+        code: hasGeminiKey,
+        writer: hasGeminiKey,
+        pdf: hasGeminiKey,
+        image: imageProvider.isConnected(),
+      },
+    });
+  });
+
+  // --- Authentication & Profile ---
+  app.post('/api/auth/signup', async (req, res) => {
+    try {
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+      if (name.length < 2 || name.length > 60) {
+        res.status(400).json({ error: 'Name must be between 2 and 60 characters.' });
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+      if (password.length < 6 || password.length > 128) {
+        res.status(400).json({ error: 'Password must be at least 6 characters.' });
+        return;
+      }
+
+      if (findUserByEmail(email)) {
+        res.status(409).json({ error: 'An account with this email already exists.' });
+        return;
+      }
+
+      const { hash, salt } = hashPassword(password);
+      const now = new Date().toISOString();
+      const user = await createUser({
+        id: crypto.randomUUID(),
+        name,
+        email,
+        bio: '',
+        passwordHash: hash,
+        passwordSalt: salt,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const token = signSessionToken(user.id);
+      setSessionCookie(res, token);
+      res.status(201).json({ user: toPublicUser(user), token });
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message === 'EMAIL_EXISTS'
+          ? 'An account with this email already exists.'
+          : 'Unable to create account right now.';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.post('/api/auth/signin', async (req, res) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!email || !password) {
+      res.status(400).json({ error: 'Email and password are required.' });
+      return;
+    }
+
+    const user = findUserByEmail(email);
+    if (!user || !verifyPassword(password, user.passwordHash, user.passwordSalt)) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    const token = signSessionToken(user.id);
+    setSessionCookie(res, token);
+    res.json({ user: toPublicUser(user), token });
+  });
+
+  app.post('/api/auth/signout', (req, res) => {
+    if (!verifyCsrfOnCookieMutation(req)) {
+      res.status(403).json({ error: 'Invalid request origin.' });
+      return;
+    }
+    clearSessionCookie(res);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    const user = extractAuthUser(req);
+    if (!user) {
+      res.json({ user: null });
+      return;
+    }
+    res.json({ user: toPublicUser(user) });
+  });
+
+  app.patch('/api/auth/profile', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const bio = typeof req.body?.bio === 'string' ? req.body.bio.trim().slice(0, 240) : '';
+
+    if (name.length < 2 || name.length > 60) {
+      res.status(400).json({ error: 'Name must be between 2 and 60 characters.' });
+      return;
+    }
+
+    const updated = await updateUser(req.user!.id, {
+      name,
+      bio,
+      updatedAt: new Date().toISOString(),
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    res.json({ user: toPublicUser(updated) });
+  });
+
+  app.post('/api/auth/password', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const currentPassword =
+      typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (!verifyPassword(currentPassword, req.user!.passwordHash, req.user!.passwordSalt)) {
+      res.status(401).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      res.status(400).json({ error: 'New password must be at least 6 characters.' });
+      return;
+    }
+
+    const { hash, salt } = hashPassword(newPassword);
+    await updateUser(req.user!.id, {
+      passwordHash: hash,
+      passwordSalt: salt,
+      updatedAt: new Date().toISOString(),
+    });
+    res.json({ ok: true });
+  });
+
+  // --- Persistent Conversations ---
+  app.get('/api/conversations', requireAuth, (req: AuthenticatedRequest, res) => {
+    const conversations = listUserConversations(req.user!.id);
+    res.json({ conversations });
+  });
+
+  app.post('/api/conversations', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const id = typeof req.body?.id === 'string' && req.body.id.trim() ? req.body.id.trim() : crypto.randomUUID();
+    const title = typeof req.body?.title === 'string' && req.body.title.trim() ? req.body.title.trim().slice(0, 120) : 'New Chat';
+    const saved = Boolean(req.body?.saved);
+    const messages = Array.isArray(req.body?.messages) ? (req.body.messages as ChatMessage[]) : [];
+    const createdAt = typeof req.body?.createdAt === 'string' ? req.body.createdAt : new Date().toISOString();
+    const updatedAt = new Date().toISOString();
+
+    const conversation = await upsertConversationForUser({
+      id,
+      userId: req.user!.id,
+      title,
+      saved,
+      messages,
+      createdAt,
+      updatedAt,
+    });
+    res.status(201).json({ conversation });
+  });
+
+  app.patch('/api/conversations/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const updates: {
+      title?: string;
+      saved?: boolean;
+      messages?: ChatMessage[];
+      updatedAt: string;
+    } = {
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (typeof req.body?.title === 'string' && req.body.title.trim()) {
+      updates.title = req.body.title.trim().slice(0, 120);
+    }
+    if (typeof req.body?.saved === 'boolean') {
+      updates.saved = req.body.saved;
+    }
+    if (Array.isArray(req.body?.messages)) {
+      updates.messages = req.body.messages as ChatMessage[];
+    }
+
+    const updated = await updateConversationForUser(req.params.id, req.user!.id, updates);
+    if (!updated) {
+      res.status(404).json({ error: 'Conversation not found.' });
+      return;
+    }
+    res.json({ conversation: updated });
+  });
+
+  app.delete('/api/conversations/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const deleted = await deleteConversationForUser(req.params.id, req.user!.id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Conversation not found.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  // --- Unified Conversational AI Endpoint (JSON or multipart PDF) ---
+  app.post('/api/ai/converse', (req, res) => {
+    const contentType = req.headers['content-type'] || '';
+    const handleConverse = async (rawMessages: unknown, file?: Express.Multer.File) => {
+      try {
+        const parsedMessages = typeof rawMessages === 'string' ? JSON.parse(rawMessages) : rawMessages;
+        const messages: ChatTurnInput[] = Array.isArray(parsedMessages)
+          ? parsedMessages
+              .filter(
+                (m: unknown): m is ChatTurnInput =>
+                  typeof m === 'object' &&
+                  m !== null &&
+                  ((m as { role?: string }).role === 'user' ||
+                    (m as { role?: string }).role === 'assistant') &&
+                  typeof (m as { content?: unknown }).content === 'string'
+              )
+              .slice(-24)
+          : [];
+
+        if (file) {
+          const header = file.buffer.subarray(0, 5).toString('ascii');
+          if (header !== '%PDF-') {
+            res.status(400).json({ error: 'The uploaded file does not appear to be a valid PDF document.' });
+            return;
+          }
+        }
+
+        const hasUserContent = messages.some((m) => m.role === 'user' && m.content.trim().length > 0);
+        if (!hasUserContent && !file) {
+          res.status(400).json({ error: 'Please enter a message or attach a PDF file.' });
+          return;
+        }
+
+        const result = await converseWithAssistant({
+          messages,
+          pdfBuffer: file?.buffer,
+          pdfFilename: file ? path.basename(file.originalname) : undefined,
+          pdfSizeBytes: file?.size,
+        });
+
+        res.json(result);
+      } catch (err) {
+        const normalized = normalizeAiError(err);
+        res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
+      }
+    };
+
+    if (contentType.includes('multipart/form-data')) {
+      pdfUpload.single('file')(req, res, (uploadErr) => {
+        if (uploadErr) {
+          res.status(400).json({ error: uploadErr.message || 'Invalid PDF upload.' });
+          return;
+        }
+        void handleConverse(req.body?.messages, req.file);
+      });
+    } else {
+      void handleConverse(req.body?.messages);
+    }
+  });
+
+  app.post('/api/ai/converse/stream', (req, res) => {
+    const contentType = req.headers['content-type'] || '';
+    const handleStream = async (rawMessages: unknown, file?: Express.Multer.File) => {
+      try {
+        const parsedMessages = typeof rawMessages === 'string' ? JSON.parse(rawMessages) : rawMessages;
+        const messages: ChatTurnInput[] = Array.isArray(parsedMessages)
+          ? parsedMessages
+              .filter(
+                (m: unknown): m is ChatTurnInput =>
+                  typeof m === 'object' &&
+                  m !== null &&
+                  ((m as { role?: string }).role === 'user' ||
+                    (m as { role?: string }).role === 'assistant') &&
+                  typeof (m as { content?: unknown }).content === 'string'
+              )
+              .slice(-24)
+          : [];
+
+        if (file) {
+          const header = file.buffer.subarray(0, 5).toString('ascii');
+          if (header !== '%PDF-') {
+            res.status(400).json({ error: 'The uploaded file does not appear to be a valid PDF document.' });
+            return;
+          }
+        }
+
+        const hasUserContent = messages.some((m) => m.role === 'user' && m.content.trim().length > 0);
+        if (!hasUserContent && !file) {
+          res.status(400).json({ error: 'Please enter a message or attach a PDF file.' });
+          return;
+        }
+
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders?.();
+
+        const sendEvent = (event: string, data: unknown) => {
+          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        };
+
+        await converseStream(
+          {
+            messages,
+            pdfBuffer: file?.buffer,
+            pdfFilename: file ? path.basename(file.originalname) : undefined,
+            pdfSizeBytes: file?.size,
+          },
+          {
+            onMeta: (meta) => sendEvent('meta', meta),
+            onDelta: (text) => sendEvent('delta', { text }),
+            onDone: (final) => {
+              sendEvent('done', final);
+              res.end();
+            },
+          }
+        );
+      } catch (err) {
+        const normalized = normalizeAiError(err);
+        if (!res.headersSent) {
+          res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
+        } else {
+          res.write(`event: error\ndata: ${JSON.stringify({ error: normalized.message })}\n\n`);
+          res.end();
+        }
+      }
+    };
+
+    if (contentType.includes('multipart/form-data')) {
+      pdfUpload.single('file')(req, res, (uploadErr) => {
+        if (uploadErr) {
+          res.status(400).json({ error: uploadErr.message || 'Invalid PDF upload.' });
+          return;
+        }
+        void handleStream(req.body?.messages, req.file);
+      });
+    } else {
+      void handleStream(req.body?.messages);
+    }
+  });
+
+  app.post('/api/ai/website/preview', (req, res) => {
+    const indexHtml = typeof req.body?.indexHtml === 'string' ? req.body.indexHtml : '';
+    const stylesCss = typeof req.body?.stylesCss === 'string' ? req.body.stylesCss : '';
+    const scriptJs = typeof req.body?.scriptJs === 'string' ? req.body.scriptJs : '';
+    res.json({ previewHtml: assemblePreviewHtml(indexHtml, stylesCss, scriptJs) });
+  });
+
+  // --- Frontend Serving ---
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Embrix AI server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();
