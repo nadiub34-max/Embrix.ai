@@ -7,6 +7,7 @@ import {
   deleteConversationApi,
   fetchCurrentUser,
   fetchHealth,
+  generateImageApi,
   listConversations,
   loadLocalConversations,
   patchConversation,
@@ -18,11 +19,12 @@ import {
 import type {
   ChatMessage,
   Conversation,
+  FileAttachmentMeta,
   ToolCapabilityStatus,
   UserProfile,
 } from './types/ai';
 
-const THEME_STORAGE_KEY = 'embrix_theme';
+const THEME_STORAGE_KEY = 'pakmind_theme';
 
 const DEFAULT_CAPABILITIES: ToolCapabilityStatus = {
   chat: true,
@@ -32,6 +34,7 @@ const DEFAULT_CAPABILITIES: ToolCapabilityStatus = {
   writer: true,
   pdf: true,
   image: false,
+  imageModel: 'gemini-3.1-flash-lite-image',
 };
 
 function createFreshDraftId(): string {
@@ -40,12 +43,59 @@ function createFreshDraftId(): string {
 
 function getInitialTheme(): 'dark' | 'light' {
   try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    const saved =
+      localStorage.getItem(THEME_STORAGE_KEY) || localStorage.getItem('embrix_theme');
     if (saved === 'light' || saved === 'dark') return saved;
   } catch {
     // ignore storage errors
   }
   return 'dark';
+}
+
+function isImageFile(file: File): boolean {
+  const lower = file.name.toLowerCase();
+  return (
+    file.type === 'image/jpeg' ||
+    file.type === 'image/jpg' ||
+    file.type === 'image/png' ||
+    file.type === 'image/webp' ||
+    lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg') ||
+    lower.endsWith('.png') ||
+    lower.endsWith('.webp')
+  );
+}
+
+async function createImagePreviewDataUrl(file: File): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxSide = 640;
+        const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
+        canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(undefined);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
+      } catch {
+        resolve(undefined);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(undefined);
+    };
+    img.src = objectUrl;
+  });
 }
 
 export default function App() {
@@ -63,6 +113,7 @@ export default function App() {
 
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [historyFocusCount, setHistoryFocusCount] = useState(0);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
 
@@ -91,7 +142,7 @@ export default function App() {
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#050811' : '#ffffff');
+      metaTheme.setAttribute('content', theme === 'dark' ? '#0B0D0E' : '#ffffff');
     }
   }, [theme]);
 
@@ -166,6 +217,16 @@ export default function App() {
     }
   };
 
+  const handleOpenChatHistory = () => {
+    if (window.innerWidth < 768) {
+      setMobileSidebarOpen(true);
+    } else {
+      setDesktopSidebarOpen(true);
+    }
+    setActiveView('chat');
+    setHistoryFocusCount((c) => c + 1);
+  };
+
   const handleStopGenerating = useCallback(() => {
     const controller = abortControllersRef.current.get(activeConversationId);
     if (controller) {
@@ -176,7 +237,7 @@ export default function App() {
   const runAssistantForThread = async (
     targetConvId: string,
     updatedConv: Conversation,
-    pdfFile?: File | null
+    attachedFile?: File | null
   ) => {
     // Synchronous guard prevents duplicate requests from rapid double-taps / Enter presses
     if (inFlightRef.current.has(targetConvId)) return;
@@ -229,7 +290,7 @@ export default function App() {
             role: m.role,
             content: m.content,
           })),
-          pdfFile,
+          file: attachedFile,
         },
         {
           onMeta: (meta) => {
@@ -342,21 +403,32 @@ export default function App() {
     }
   };
 
-  const handleSendMessage = async (text: string, pdfFile?: File | null) => {
+  const handleSendMessage = async (text: string, attachedFile?: File | null) => {
     const targetConvId = activeConversationId;
     if (inFlightRef.current.has(targetConvId)) return;
     setActiveView('chat');
     const existing = conversationsRef.current.find((c) => c.id === targetConvId);
     const now = new Date().toISOString();
 
+    let attachmentMeta: FileAttachmentMeta | undefined;
+    if (attachedFile) {
+      const imageUpload = isImageFile(attachedFile);
+      const previewDataUrl = imageUpload ? await createImagePreviewDataUrl(attachedFile) : undefined;
+      attachmentMeta = {
+        filename: attachedFile.name,
+        fileSizeBytes: attachedFile.size,
+        kind: imageUpload ? 'image' : 'pdf',
+        mimeType: attachedFile.type || (imageUpload ? 'image/jpeg' : 'application/pdf'),
+        previewDataUrl,
+      };
+    }
+
     const userMsg: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',
       content: text,
       timestamp: now,
-      attachment: pdfFile
-        ? { filename: pdfFile.name, fileSizeBytes: pdfFile.size }
-        : undefined,
+      attachment: attachmentMeta,
     };
 
     const nextMessages = [...(existing?.messages || []), userMsg];
@@ -383,7 +455,103 @@ export default function App() {
       return next;
     });
 
-    await runAssistantForThread(targetConvId, baseConv, pdfFile);
+    await runAssistantForThread(targetConvId, baseConv, attachedFile);
+  };
+
+  const handleGenerateImage = async (
+    prompt: string,
+    aspectRatio: '1:1' | '16:9' | '4:3' | '3:4'
+  ) => {
+    const trimmed = prompt.trim();
+    if (!trimmed) return;
+    const targetConvId = activeConversationId;
+    if (inFlightRef.current.has(targetConvId)) return;
+
+    inFlightRef.current.add(targetConvId);
+    const abortController = new AbortController();
+    abortControllersRef.current.set(targetConvId, abortController);
+    setLoadingChatId(targetConvId);
+    setChatError(null);
+    setActiveView('chat');
+
+    const existing = conversationsRef.current.find((c) => c.id === targetConvId);
+    const now = new Date().toISOString();
+
+    const userMsg: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      content: `Generate image (${aspectRatio}): ${trimmed}`,
+      timestamp: now,
+    };
+
+    const baseConv: Conversation = existing
+      ? {
+          ...existing,
+          messages: [...existing.messages, userMsg],
+          updatedAt: now,
+        }
+      : {
+          id: targetConvId,
+          title: `Image: ${trimmed.slice(0, 36)}${trimmed.length > 36 ? '...' : ''}`,
+          saved: false,
+          messages: [userMsg],
+          createdAt: now,
+          updatedAt: now,
+        };
+
+    setConversations((prev) => {
+      const filtered = prev.filter((c) => c.id !== targetConvId);
+      const next = [baseConv, ...filtered];
+      syncToGuestStorage(next, userRef.current);
+      return next;
+    });
+
+    try {
+      const result = await generateImageApi(
+        { prompt: trimmed, aspectRatio },
+        { signal: abortController.signal }
+      );
+
+      const aiMsg: ChatMessage = {
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        content: result.ok
+          ? `Here is your generated image for "${trimmed}" (${aspectRatio}).`
+          : result.error || 'Could not generate this image right now.',
+        timestamp: new Date().toISOString(),
+        routedTool: 'image',
+        image: result.image,
+      };
+
+      const finalConv: Conversation = {
+        ...baseConv,
+        messages: [...baseConv.messages, aiMsg],
+        updatedAt: new Date().toISOString(),
+      };
+
+      setConversations((prev) => {
+        const filtered = prev.filter((c) => c.id !== targetConvId);
+        const next = [finalConv, ...filtered];
+        syncToGuestStorage(next, userRef.current);
+        return next;
+      });
+      await persistConversation(finalConv, userRef.current);
+    } catch (err) {
+      const isAborted =
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        abortController.signal.aborted;
+      if (!isAborted) {
+        setChatError(
+          err instanceof Error
+            ? err.message
+            : 'Could not reach the image generation service.'
+        );
+      }
+    } finally {
+      abortControllersRef.current.delete(targetConvId);
+      inFlightRef.current.delete(targetConvId);
+      setLoadingChatId((prev) => (prev === targetConvId ? null : prev));
+    }
   };
 
   const handleRegenerateLast = async () => {
@@ -509,13 +677,14 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-white text-slate-900 dark:bg-[#050811] dark:text-slate-100">
+    <div className="flex h-dvh w-full overflow-hidden bg-white text-zinc-900 dark:bg-[#0B0D0E] dark:text-zinc-100">
       <Sidebar
         conversations={conversations}
         activeConversationId={activeConversationId}
         activeView={activeView}
         mobileOpen={mobileSidebarOpen}
         desktopOpen={desktopSidebarOpen}
+        historyFocusCount={historyFocusCount}
         theme={theme}
         user={user}
         onCloseMobile={() => setMobileSidebarOpen(false)}
@@ -539,10 +708,12 @@ export default function App() {
         isLoading={loadingChatId === activeConversationId}
         error={chatError}
         onToggleSidebar={handleToggleSidebar}
+        onOpenHistory={handleOpenChatHistory}
         onNewChat={handleNewChat}
         onExitExplore={() => setActiveView('chat')}
         onOpenSettings={() => setSettingsModalOpen(true)}
         onSendMessage={handleSendMessage}
+        onGenerateImage={handleGenerateImage}
         onStopGenerating={handleStopGenerating}
         onRegenerateLast={handleRegenerateLast}
         onEditUserMessage={handleEditUserMessage}

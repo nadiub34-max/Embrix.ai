@@ -4,6 +4,13 @@ import {
   normalizeAiError,
   type AiRuntimeEnv,
 } from './server/ai/client.ts';
+import {
+  MAX_IMAGE_BYTES,
+  MAX_PDF_BYTES,
+  detectExtensionKind,
+  formatFileSize,
+  validateAttachmentUpload,
+} from './server/ai/fileValidation.ts';
 import { imageProvider } from './server/ai/providers/imageProvider.ts';
 import {
   assemblePreviewHtml,
@@ -11,6 +18,7 @@ import {
   converseWithAssistant,
   sanitizeTurns,
   type ChatTurnInput,
+  type FileInput,
 } from './server/ai/providers/textProvider.ts';
 import type { ChatMessage, UserProfile } from './src/types/ai.ts';
 
@@ -64,8 +72,8 @@ interface SessionPayload {
 
 const SESSION_COOKIE = 'zyntriq_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
-const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
 const PBKDF2_ITERATIONS = 100_000;
+const VALID_ASPECT_RATIOS = new Set(['1:1', '16:9', '4:3', '3:4']);
 
 let ephemeralSecret: string | null = null;
 
@@ -311,7 +319,7 @@ function verifyCsrfOnCookieMutation(request: Request, env: Env): boolean {
     return true;
   }
   const xRequestedWith = request.headers.get('X-Requested-With');
-  if (xRequestedWith === 'EMBRIX' || xRequestedWith === 'ZYNTRIQ') {
+  if (xRequestedWith === 'PAKMIND' || xRequestedWith === 'EMBRIX' || xRequestedWith === 'ZYNTRIQ') {
     return true;
   }
   const origin = request.headers.get('Origin');
@@ -319,20 +327,21 @@ function verifyCsrfOnCookieMutation(request: Request, env: Env): boolean {
   return isAllowedOrigin(origin, new URL(request.url), env);
 }
 
-function sanitizeFilename(name: string): string {
-  const base = name.split(/[/\\]/).pop() || 'document.pdf';
-  return base.trim().slice(0, 120) || 'document.pdf';
-}
-
-function isPdfMagicBytes(bytes: Uint8Array): boolean {
-  if (bytes.byteLength < 5) return false;
-  return (
-    bytes[0] === 0x25 && // %
-    bytes[1] === 0x50 && // P
-    bytes[2] === 0x44 && // D
-    bytes[3] === 0x46 && // F
-    bytes[4] === 0x2d // -
-  );
+function mapImageErrorStatus(code?: string): number {
+  switch (code) {
+    case 'BILLING_REQUIRED':
+      return 429;
+    case 'API_KEY_INVALID':
+      return 403;
+    case 'AI_NOT_CONFIGURED':
+      return 503;
+    case 'MODEL_NOT_FOUND':
+      return 404;
+    case 'SAFETY_BLOCKED':
+      return 400;
+    default:
+      return 502;
+  }
 }
 
 function normalizeMessages(raw: unknown): ChatTurnInput[] {
@@ -343,20 +352,32 @@ async function parseConversePayload(request: Request): Promise<
   | {
       ok: true;
       messages: ChatTurnInput[];
-      pdfBytes?: Uint8Array;
-      pdfFilename?: string;
-      pdfSizeBytes?: number;
+      attachment?: FileInput;
     }
   | { ok: false; status: number; error: string }
 > {
   const contentType = (request.headers.get('content-type') || '').toLowerCase();
 
   if (contentType.includes('multipart/form-data')) {
+    const contentLength = Number(request.headers.get('content-length') || '0');
+    if (contentLength > MAX_PDF_BYTES + 2 * 1024 * 1024) {
+      return {
+        ok: false,
+        status: 413,
+        error: `Upload is too large (${formatFileSize(contentLength)}). Maximum supported size is 25 MB for PDFs and 10 MB for images.`,
+      };
+    }
+
     let formData: FormData;
     try {
       formData = await request.formData();
     } catch {
-      return { ok: false, status: 400, error: 'Invalid multipart form upload.' };
+      return {
+        ok: false,
+        status: 413,
+        error:
+          'Could not read this file upload. Large files near 25 MB may exceed Cloudflare Worker memory limits—try a smaller file or compress the PDF.',
+      };
     }
 
     const rawMessages = formData.get('messages');
@@ -371,40 +392,63 @@ async function parseConversePayload(request: Request): Promise<
     const messages = normalizeMessages(parsedMessages);
 
     const fileEntry = formData.get('file');
-    let pdfBytes: Uint8Array | undefined;
-    let pdfFilename: string | undefined;
-    let pdfSizeBytes: number | undefined;
+    let attachment: FileInput | undefined;
 
     if (fileEntry && typeof fileEntry !== 'string') {
       const file = fileEntry as File;
-      const lowerName = (file.name || '').toLowerCase();
-      if (file.type !== 'application/pdf' && !lowerName.endsWith('.pdf')) {
-        return { ok: false, status: 400, error: 'Only PDF files (.pdf) are supported.' };
-      }
-      if (file.size > MAX_PDF_BYTES) {
-        return { ok: false, status: 400, error: 'PDF file must be 10 MB or smaller.' };
-      }
-      pdfBytes = new Uint8Array(await file.arrayBuffer());
-      if (pdfBytes.byteLength > MAX_PDF_BYTES) {
-        return { ok: false, status: 400, error: 'PDF file must be 10 MB or smaller.' };
-      }
-      if (!isPdfMagicBytes(pdfBytes)) {
+      const detected = detectExtensionKind(file.name || '', file.type || '');
+      if (!detected) {
         return {
           ok: false,
           status: 400,
-          error: 'The uploaded file does not appear to be a valid PDF document.',
+          error:
+            'Unsupported file type. Upload a PDF (.pdf) or an image (.jpg, .jpeg, .png, .webp).',
         };
       }
-      pdfFilename = sanitizeFilename(file.name);
-      pdfSizeBytes = file.size;
+      if (detected.kind === 'pdf' && file.size > MAX_PDF_BYTES) {
+        return {
+          ok: false,
+          status: 413,
+          error: `PDF file is too large (${formatFileSize(file.size)}). Maximum supported size is 25 MB.`,
+        };
+      }
+      if (detected.kind === 'image' && file.size > MAX_IMAGE_BYTES) {
+        return {
+          ok: false,
+          status: 413,
+          error: `Image file is too large (${formatFileSize(file.size)}). Maximum supported image size is 10 MB.`,
+        };
+      }
+
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const validation = validateAttachmentUpload({
+        filename: file.name || '',
+        mimeType: file.type || '',
+        bytes,
+      });
+      if (!validation.ok) {
+        return { ok: false, status: validation.status, error: validation.error };
+      }
+
+      attachment = {
+        bytes,
+        filename: validation.filename,
+        sizeBytes: bytes.byteLength,
+        kind: validation.kind,
+        mimeType: validation.mimeType,
+      };
     }
 
     const hasUserContent = messages.some((m) => m.role === 'user' && m.content.trim().length > 0);
-    if (!hasUserContent && !pdfBytes) {
-      return { ok: false, status: 400, error: 'Please enter a message or attach a PDF file.' };
+    if (!hasUserContent && !attachment) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Please enter a message or attach a PDF or image file.',
+      };
     }
 
-    return { ok: true, messages, pdfBytes, pdfFilename, pdfSizeBytes };
+    return { ok: true, messages, attachment };
   }
 
   let body: { messages?: unknown };
@@ -417,7 +461,11 @@ async function parseConversePayload(request: Request): Promise<
   const messages = normalizeMessages(body?.messages);
   const hasUserContent = messages.some((m) => m.role === 'user' && m.content.trim().length > 0);
   if (!hasUserContent) {
-    return { ok: false, status: 400, error: 'Please enter a message or attach a PDF file.' };
+    return {
+      ok: false,
+      status: 400,
+      error: 'Please enter a message or attach a PDF or image file.',
+    };
   }
 
   return { ok: true, messages };
@@ -527,6 +575,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
           writer: hasGeminiKey,
           pdf: hasGeminiKey,
           image: imageProvider.isConnected(env),
+          imageModel: imageProvider.model,
           webSearch: isWebSearchEnabled(env),
         },
         storage: {
@@ -550,9 +599,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     try {
       const result = await converseWithAssistant({
         messages: parsed.messages,
-        pdfBuffer: parsed.pdfBytes,
-        pdfFilename: parsed.pdfFilename,
-        pdfSizeBytes: parsed.pdfSizeBytes,
+        attachment: parsed.attachment,
         env,
         signal: request.signal,
       });
@@ -581,7 +628,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       return jsonResponse(
         {
           error:
-            'AI service is not configured yet. Set GEMINI_API_KEY as a Cloudflare Worker secret.',
+            'PakMind.Ai service is not configured yet. Set GEMINI_API_KEY as a Cloudflare Worker secret.',
           code: 'AI_NOT_CONFIGURED',
         },
         503,
@@ -609,9 +656,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
           await converseStream(
             {
               messages: parsed.messages,
-              pdfBuffer: parsed.pdfBytes,
-              pdfFilename: parsed.pdfFilename,
-              pdfSizeBytes: parsed.pdfSizeBytes,
+              attachment: parsed.attachment,
               env,
               signal: abortController.signal,
             },
@@ -648,6 +693,62 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     headers.set('Cache-Control', 'no-cache, no-transform');
     headers.set('X-Accel-Buffering', 'no');
     return new Response(stream, { status: 200, headers });
+  }
+
+  // --- Dedicated Real AI Image Generation Endpoint ---
+  if (pathname === '/api/ai/image') {
+    if (method !== 'POST') {
+      return methodNotAllowed(['POST'], corsHeaders);
+    }
+    let body: { prompt?: unknown; style?: unknown; aspectRatio?: unknown };
+    try {
+      body = (await request.json()) as {
+        prompt?: unknown;
+        style?: unknown;
+        aspectRatio?: unknown;
+      };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON request body.' }, 400, corsHeaders);
+    }
+
+    const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
+    const style = typeof body?.style === 'string' ? body.style.trim().slice(0, 60) : 'Natural';
+    const rawRatio = typeof body?.aspectRatio === 'string' ? body.aspectRatio.trim() : '1:1';
+    const aspectRatio = (VALID_ASPECT_RATIOS.has(rawRatio) ? rawRatio : '1:1') as
+      | '1:1'
+      | '16:9'
+      | '4:3'
+      | '3:4';
+
+    if (!prompt) {
+      return jsonResponse(
+        { error: 'Please enter a prompt describing the image you want to create.' },
+        400,
+        corsHeaders
+      );
+    }
+    if (prompt.length > 1000) {
+      return jsonResponse(
+        { error: 'Image prompt must be 1000 characters or fewer.' },
+        400,
+        corsHeaders
+      );
+    }
+
+    const image = await imageProvider.generate({ prompt, style, aspectRatio }, env);
+    if (image.connected && image.imageDataUrl) {
+      return jsonResponse({ image }, 200, corsHeaders);
+    }
+
+    return jsonResponse(
+      {
+        error: image.message || 'Could not generate image.',
+        code: image.errorCode || 'IMAGE_GENERATION_FAILED',
+        image,
+      },
+      mapImageErrorStatus(image.errorCode),
+      corsHeaders
+    );
   }
 
   // --- Website Preview Assembler ---

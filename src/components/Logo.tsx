@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-export function EmbrixLogo({ size = 28 }: { size?: number }) {
+export function PakMindLogo({ size = 28 }: { size?: number }) {
   const gradId = useId();
   return (
     <svg
@@ -14,8 +14,8 @@ export function EmbrixLogo({ size = 28 }: { size?: number }) {
     >
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#3B82F6" />
-          <stop offset="100%" stopColor="#1D4ED8" />
+          <stop offset="0%" stopColor="#34D399" />
+          <stop offset="100%" stopColor="#059669" />
         </linearGradient>
       </defs>
       <rect width="32" height="32" rx="10" fill={`url(#${gradId})`} />
@@ -26,19 +26,24 @@ export function EmbrixLogo({ size = 28 }: { size?: number }) {
         height="30.5"
         rx="9.25"
         stroke="white"
-        strokeOpacity="0.18"
+        strokeOpacity="0.2"
         strokeWidth="1.5"
       />
+      {/* Stylized P monogram */}
       <path
-        d="M21 9.5H11.5V22.5H21M11.5 16H19.2"
+        d="M12 22.5V9.5H17.2C19.6 9.5 21 10.9 21 13.1C21 15.3 19.6 16.7 17.2 16.7H12"
         stroke="white"
         strokeWidth="2.6"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+      <circle cx="20.5" cy="21" r="1.8" fill="white" />
     </svg>
   );
 }
+
+// Keep alias for any legacy references
+export const EmbrixLogo = PakMindLogo;
 
 export function GeminiMark({ size = 14 }: { size?: number }) {
   const gradId = useId();
@@ -54,8 +59,8 @@ export function GeminiMark({ size = 14 }: { size?: number }) {
     >
       <defs>
         <linearGradient id={gradId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#60A5FA" />
-          <stop offset="100%" stopColor="#2563EB" />
+          <stop offset="0%" stopColor="#6EE7B7" />
+          <stop offset="100%" stopColor="#10B981" />
         </linearGradient>
       </defs>
       <path

@@ -79,26 +79,26 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-title"
     >
-      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-[#0A101E] dark:text-slate-100 sm:p-6">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-4 dark:border-slate-800">
+      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl border border-zinc-200 bg-white p-5 text-zinc-900 shadow-2xl dark:border-zinc-800 dark:bg-[#111416] dark:text-zinc-100 sm:p-6">
+        <div className="flex items-center justify-between border-b border-zinc-200 pb-4 dark:border-zinc-800">
           <div>
-            <h2 id="settings-title" className="font-display text-lg font-bold text-slate-900 dark:text-white">
+            <h2 id="settings-title" className="font-display text-lg font-bold text-zinc-900 dark:text-white">
               Settings
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Appearance, account, AI capabilities, and history
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Appearance, account, PakMind.Ai capabilities, and history
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
@@ -106,18 +106,18 @@ export function SettingsModal({
 
         {/* Appearance Section */}
         <section className="mt-5">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Appearance</h3>
-          <div className="mt-2.5 flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-[#0F172A]">
+          <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">Appearance</h3>
+          <div className="mt-2.5 flex items-center justify-between rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-3 dark:border-zinc-800 dark:bg-[#171B1E]">
             <div className="flex items-center gap-2.5">
               {theme === 'dark' ? (
-                <Moon className="h-4 w-4 text-blue-400" />
+                <Moon className="h-4 w-4 text-emerald-400" />
               ) : (
-                <Sun className="h-4 w-4 text-blue-600" />
+                <Sun className="h-4 w-4 text-emerald-600" />
               )}
               <div>
-                <div className="text-sm font-medium text-slate-900 dark:text-white">Dark Mode</div>
-                <div className="text-xs text-slate-500 dark:text-slate-400">
-                  {theme === 'dark' ? 'Dark navy with electric blue accents' : 'Clean light workspace'}
+                <div className="text-sm font-medium text-zinc-900 dark:text-white">Dark Mode</div>
+                <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                  {theme === 'dark' ? 'Dark charcoal with emerald accents' : 'Clean light workspace'}
                 </div>
               </div>
             </div>
@@ -128,7 +128,7 @@ export function SettingsModal({
               aria-label="Toggle dark mode"
               onClick={onToggleTheme}
               className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                theme === 'dark' ? 'bg-blue-600' : 'bg-slate-300'
+                theme === 'dark' ? 'bg-emerald-600' : 'bg-zinc-300'
               }`}
             >
               <span
@@ -141,12 +141,12 @@ export function SettingsModal({
         </section>
 
         {/* Account Section */}
-        <section className="mt-6 space-y-4 border-t border-slate-200 pt-5 dark:border-slate-800">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Account</h3>
+        <section className="mt-6 space-y-4 border-t border-zinc-200 pt-5 dark:border-zinc-800">
+          <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">Account</h3>
 
           {!user ? (
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#0F172A]">
-              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+            <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-800 dark:bg-[#171B1E]">
+              <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
                 Sign in or create an account to save your conversations permanently across sessions.
               </p>
               <button
@@ -155,7 +155,7 @@ export function SettingsModal({
                   onClose();
                   onOpenAuth();
                 }}
-                className="mt-3 inline-flex min-h-[40px] items-center rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-500"
+                className="mt-3 inline-flex min-h-[40px] items-center rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500"
               >
                 Sign In / Create Account
               </button>
@@ -164,14 +164,14 @@ export function SettingsModal({
             <div className="space-y-4">
               <form
                 onSubmit={handleSaveProfile}
-                className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/50 p-4 dark:border-slate-800 dark:bg-[#0F172A]"
+                className="space-y-3 rounded-2xl border border-zinc-200 bg-zinc-50/50 p-4 dark:border-zinc-800 dark:bg-[#171B1E]"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-slate-500 dark:text-slate-400">{user.email}</span>
+                  <span className="text-xs text-zinc-500 dark:text-zinc-400">{user.email}</span>
                   <button
                     type="button"
                     onClick={onSignOut}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-slate-600 hover:bg-red-50 hover:text-red-600 dark:text-slate-300 dark:hover:bg-red-950/50 dark:hover:text-red-400"
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-zinc-600 hover:bg-red-50 hover:text-red-600 dark:text-zinc-300 dark:hover:bg-red-950/50 dark:hover:text-red-400"
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     <span>Sign Out</span>
@@ -179,7 +179,7 @@ export function SettingsModal({
                 </div>
 
                 <div>
-                  <label htmlFor="set-name" className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  <label htmlFor="set-name" className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
                     Display Name
                   </label>
                   <input
@@ -189,12 +189,12 @@ export function SettingsModal({
                     minLength={2}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-[#0A101E] dark:text-white"
+                    className="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-zinc-700 dark:bg-[#111416] dark:text-white"
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="set-bio" className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  <label htmlFor="set-bio" className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
                     Bio / Role
                   </label>
                   <input
@@ -203,7 +203,7 @@ export function SettingsModal({
                     value={bio}
                     onChange={(e) => setBio(e.target.value)}
                     placeholder="Optional"
-                    className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-[#0A101E] dark:text-white dark:placeholder:text-slate-500"
+                    className="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-zinc-700 dark:bg-[#111416] dark:text-white dark:placeholder:text-zinc-500"
                   />
                 </div>
 
@@ -212,7 +212,7 @@ export function SettingsModal({
                 <button
                   type="submit"
                   disabled={savingProfile}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-500"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500"
                 >
                   {savingProfile ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -225,9 +225,9 @@ export function SettingsModal({
 
               <form
                 onSubmit={handlePassChange}
-                className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/50 p-4 dark:border-slate-800 dark:bg-[#0F172A]"
+                className="space-y-3 rounded-2xl border border-zinc-200 bg-zinc-50/50 p-4 dark:border-zinc-800 dark:bg-[#171B1E]"
               >
-                <h4 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                <h4 className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
                   Change Password
                 </h4>
                 <input
@@ -236,7 +236,7 @@ export function SettingsModal({
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   placeholder="Current password"
-                  className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-[#0A101E] dark:text-white dark:placeholder:text-slate-500"
+                  className="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-zinc-700 dark:bg-[#111416] dark:text-white dark:placeholder:text-zinc-500"
                 />
                 <input
                   type="password"
@@ -245,13 +245,13 @@ export function SettingsModal({
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="New password (6+ characters)"
-                  className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-[#0A101E] dark:text-white dark:placeholder:text-slate-500"
+                  className="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm text-zinc-900 focus:border-emerald-500 focus:outline-none dark:border-zinc-700 dark:bg-[#111416] dark:text-white dark:placeholder:text-zinc-500"
                 />
                 {passError && <p className="text-xs text-red-600 dark:text-red-400">{passError}</p>}
                 <button
                   type="submit"
                   disabled={savingPass}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0A101E] dark:text-slate-200 dark:hover:bg-slate-800"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-4 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-[#111416] dark:text-zinc-200 dark:hover:bg-zinc-800"
                 >
                   {savingPass ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                   <span>{passSaved ? 'Password Updated' : 'Update Password'}</span>
@@ -262,32 +262,32 @@ export function SettingsModal({
         </section>
 
         {/* AI Capabilities Status */}
-        <section className="mt-6 border-t border-slate-200 pt-5 dark:border-slate-800">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">AI Capabilities</h3>
-          <div className="mt-2.5 divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 text-xs dark:divide-slate-800/80 dark:border-slate-800">
+        <section className="mt-6 border-t border-zinc-200 pt-5 dark:border-zinc-800">
+          <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">AI Capabilities</h3>
+          <div className="mt-2.5 divide-y divide-zinc-100 overflow-hidden rounded-2xl border border-zinc-200 text-xs dark:divide-zinc-800/80 dark:border-zinc-800">
             {[
-              { label: 'AI Chat & Reasoning', ok: capabilities.chat },
+              { label: 'AI Chat (English, Urdu, Roman Urdu)', ok: capabilities.chat },
+              { label: 'Image Uploads & Analysis (JPG, PNG, WEBP)', ok: capabilities.pdf },
+              { label: 'PDF Uploads & Analysis (up to 25 MB)', ok: capabilities.pdf },
               { label: 'Website Builder (HTML/CSS/JS)', ok: capabilities.website },
               { label: 'Coding & Debugging', ok: capabilities.code },
-              { label: 'Writing & Content Creation', ok: capabilities.writer },
-              { label: 'PDF Upload & Analysis', ok: capabilities.pdf },
               {
-                label: 'Image Generation',
+                label: `Image Generation (${capabilities.imageModel || 'gemini-3.1-flash-lite-image'})`,
                 ok: capabilities.image,
-                note: capabilities.image ? 'Connected' : 'Requires image API key',
+                note: capabilities.image ? 'Connected' : 'Requires billed API key',
               },
             ].map((item) => (
               <div
                 key={item.label}
-                className="flex items-center justify-between bg-slate-50/40 px-3.5 py-2.5 dark:bg-[#0F172A]/70"
+                className="flex items-center justify-between gap-2 bg-zinc-50/40 px-3.5 py-2.5 dark:bg-[#171B1E]/70"
               >
-                <span className="text-slate-800 dark:text-slate-200">{item.label}</span>
+                <span className="text-zinc-800 dark:text-zinc-200">{item.label}</span>
                 <span
-                  className={
+                  className={`shrink-0 ${
                     item.ok
-                      ? 'font-medium text-blue-600 dark:text-blue-400'
+                      ? 'font-medium text-emerald-600 dark:text-emerald-400'
                       : 'text-amber-700 dark:text-amber-400'
-                  }
+                  }`}
                 >
                   {item.note || (item.ok ? 'Connected' : 'Not configured')}
                 </span>
@@ -298,7 +298,7 @@ export function SettingsModal({
 
         {/* Local History Reset */}
         {!user && (
-          <section className="mt-6 border-t border-slate-200 pt-5 dark:border-slate-800">
+          <section className="mt-6 border-t border-zinc-200 pt-5 dark:border-zinc-800">
             <button
               type="button"
               onClick={() => {

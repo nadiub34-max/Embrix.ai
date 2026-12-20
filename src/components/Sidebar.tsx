@@ -14,9 +14,9 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Conversation, UserProfile } from '../types/ai';
-import { EmbrixLogo, GeminiMark } from './Logo';
+import { GeminiMark, PakMindLogo } from './Logo';
 
 export type WorkspaceView = 'chat' | 'explore';
 
@@ -26,6 +26,7 @@ interface SidebarProps {
   activeView: WorkspaceView;
   mobileOpen: boolean;
   desktopOpen: boolean;
+  historyFocusCount?: number;
   theme: 'dark' | 'light';
   user: UserProfile | null;
   onCloseMobile: () => void;
@@ -47,6 +48,7 @@ export function Sidebar({
   activeView,
   mobileOpen,
   desktopOpen,
+  historyFocusCount = 0,
   theme,
   user,
   onCloseMobile,
@@ -67,6 +69,17 @@ export function Sidebar({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (historyFocusCount > 0) {
+      setHistoryOpen(true);
+      const timer = window.setTimeout(() => {
+        searchInputRef.current?.focus();
+      }, 60);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [historyFocusCount]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -95,13 +108,13 @@ export function Sidebar({
   const handleHistoryClick = () => {
     setHistoryOpen(true);
     onOpenHistoryFocus();
-    setTimeout(() => {
+    window.setTimeout(() => {
       searchInputRef.current?.focus();
     }, 30);
   };
 
   const sidebarBody = (
-    <div className="flex h-full w-[280px] flex-col border-r border-slate-200 bg-[#F4F6FA] text-slate-900 dark:border-slate-800/80 dark:bg-[#0A101E] dark:text-slate-100">
+    <div className="flex h-full w-[280px] flex-col border-r border-zinc-200 bg-zinc-50 text-zinc-900 dark:border-zinc-800/80 dark:bg-[#111416] dark:text-zinc-100">
       {/* Brand Header */}
       <div className="flex h-14 shrink-0 items-center justify-between px-4">
         <button
@@ -110,11 +123,11 @@ export function Sidebar({
             onNewChat();
             onCloseMobile();
           }}
-          className="flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-xl"
+          className="flex items-center gap-2.5 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
         >
-          <EmbrixLogo size={28} />
-          <span className="font-display text-[15px] font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-            Embrix AI
+          <PakMindLogo size={28} />
+          <span className="font-display text-[15px] font-bold tracking-tight whitespace-nowrap text-zinc-900 dark:text-white">
+            PakMind<span className="text-emerald-600 dark:text-emerald-400">.Ai</span>
           </span>
         </button>
 
@@ -122,7 +135,7 @@ export function Sidebar({
           type="button"
           onClick={onCloseMobile}
           aria-label="Close sidebar"
-          className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white md:hidden"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white md:hidden"
         >
           <X className="h-5 w-5" />
         </button>
@@ -136,7 +149,7 @@ export function Sidebar({
             onNewChat();
             onCloseMobile();
           }}
-          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-blue-500 active:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F4F6FA] dark:focus-visible:ring-offset-[#0A101E]"
+          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 active:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-50 dark:focus-visible:ring-offset-[#111416]"
         >
           <Plus className="h-4 w-4 shrink-0" />
           <span className="whitespace-nowrap">New Chat</span>
@@ -148,8 +161,8 @@ export function Sidebar({
             onClick={handleHistoryClick}
             className={`flex min-h-[40px] w-full items-center justify-between gap-2.5 rounded-xl px-3 text-sm font-medium transition-colors ${
               activeView === 'chat' && historyOpen
-                ? 'bg-slate-200/80 text-slate-950 dark:bg-blue-500/12 dark:text-blue-300'
-                : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/70 dark:hover:text-white'
+                ? 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/12 dark:text-emerald-300'
+                : 'text-zinc-600 hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800/70 dark:hover:text-white'
             }`}
           >
             <span className="flex items-center gap-2.5">
@@ -157,7 +170,7 @@ export function Sidebar({
               <span className="whitespace-nowrap">History</span>
             </span>
             {conversations.length > 0 && (
-              <span className="text-xs font-normal text-slate-400 dark:text-slate-500 tabular-nums">
+              <span className="text-xs font-normal text-zinc-400 tabular-nums dark:text-zinc-500">
                 {conversations.length}
               </span>
             )}
@@ -171,8 +184,8 @@ export function Sidebar({
             }}
             className={`flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium transition-colors ${
               activeView === 'explore'
-                ? 'bg-slate-200/80 text-slate-950 dark:bg-blue-500/12 dark:text-blue-300'
-                : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/70 dark:hover:text-white'
+                ? 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/12 dark:text-emerald-300'
+                : 'text-zinc-600 hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800/70 dark:hover:text-white'
             }`}
           >
             <Compass className="h-4 w-4 shrink-0" />
@@ -185,7 +198,7 @@ export function Sidebar({
               onOpenSettings();
               onCloseMobile();
             }}
-            className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-200/60 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/70 dark:hover:text-white"
+            className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-zinc-600 transition-colors hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800/70 dark:hover:text-white"
           >
             <Settings className="h-4 w-4 shrink-0" />
             <span className="whitespace-nowrap">Settings</span>
@@ -196,9 +209,9 @@ export function Sidebar({
       {/* History Search & Filter */}
       {historyOpen && (
         <>
-          <div className="shrink-0 border-t border-slate-200/80 px-3 pt-3 pb-2 dark:border-slate-800/70">
+          <div className="shrink-0 border-t border-zinc-200/80 px-3 pt-3 pb-2 dark:border-zinc-800/70">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400 dark:text-zinc-500" />
               <input
                 ref={searchInputRef}
                 type="search"
@@ -206,18 +219,18 @@ export function Sidebar({
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search chats..."
                 aria-label="Search conversations"
-                className="h-9 w-full rounded-xl border border-slate-200 bg-white pl-8.5 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-[#0F172A] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500"
+                className="h-9 w-full rounded-xl border border-zinc-200 bg-white pl-8.5 pr-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none dark:border-zinc-800 dark:bg-[#171B1E] dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-emerald-500"
               />
             </div>
 
-            <div className="mt-2 grid grid-cols-2 gap-1 rounded-xl bg-slate-200/70 p-0.5 dark:bg-slate-900">
+            <div className="mt-2 grid grid-cols-2 gap-1 rounded-xl bg-zinc-200/70 p-0.5 dark:bg-zinc-900">
               <button
                 type="button"
                 onClick={() => setTab('all')}
                 className={`min-h-[30px] rounded-[10px] text-xs font-medium transition-colors ${
                   tab === 'all'
-                    ? 'bg-white text-slate-900 shadow-2xs dark:bg-[#162036] dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    ? 'bg-white text-zinc-900 shadow-2xs dark:bg-[#1F2428] dark:text-white'
+                    : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
                 }`}
               >
                 Recent
@@ -227,8 +240,8 @@ export function Sidebar({
                 onClick={() => setTab('saved')}
                 className={`min-h-[30px] rounded-[10px] text-xs font-medium transition-colors ${
                   tab === 'saved'
-                    ? 'bg-white text-slate-900 shadow-2xs dark:bg-[#162036] dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    ? 'bg-white text-zinc-900 shadow-2xs dark:bg-[#1F2428] dark:text-white'
+                    : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
                 }`}
               >
                 Saved
@@ -239,7 +252,7 @@ export function Sidebar({
           {/* Conversation List */}
           <div className="flex-1 overflow-y-auto px-2.5 pb-3">
             {filtered.length === 0 ? (
-              <div className="px-3 py-8 text-center text-xs leading-relaxed text-slate-500 dark:text-slate-500">
+              <div className="px-3 py-8 text-center text-xs leading-relaxed text-zinc-500 dark:text-zinc-500">
                 {tab === 'saved'
                   ? 'No saved chats yet. Bookmark a conversation to keep it here.'
                   : search.trim()
@@ -260,7 +273,7 @@ export function Sidebar({
                             e.preventDefault();
                             commitRename(conv.id);
                           }}
-                          className="flex items-center gap-1 rounded-xl border border-blue-500 bg-white p-1 dark:bg-[#0F172A]"
+                          className="flex items-center gap-1 rounded-xl border border-emerald-500 bg-white p-1 dark:bg-[#171B1E]"
                         >
                           <input
                             type="text"
@@ -268,12 +281,12 @@ export function Sidebar({
                             value={renameDraft}
                             onChange={(e) => setRenameDraft(e.target.value)}
                             onBlur={() => commitRename(conv.id)}
-                            className="min-w-0 flex-1 rounded-lg bg-transparent px-2 text-xs text-slate-900 focus:outline-none dark:text-slate-100"
+                            className="min-w-0 flex-1 rounded-lg bg-transparent px-2 text-xs text-zinc-900 focus:outline-none dark:text-zinc-100"
                           />
                           <button
                             type="submit"
                             aria-label="Confirm rename"
-                            className="rounded-lg p-1.5 text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/15"
+                            className="rounded-lg p-1.5 text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-500/15"
                           >
                             <Check className="h-3.5 w-3.5" />
                           </button>
@@ -282,8 +295,8 @@ export function Sidebar({
                         <div
                           className={`group flex min-h-[42px] items-center justify-between gap-1 rounded-xl px-2.5 py-1 transition-colors ${
                             isActive
-                              ? 'bg-slate-200/90 text-slate-950 dark:bg-[#131F36] dark:text-white'
-                              : 'text-slate-700 hover:bg-slate-200/50 dark:text-slate-300 dark:hover:bg-slate-800/55 dark:hover:text-white'
+                              ? 'bg-zinc-200/90 text-zinc-950 dark:bg-[#1B2023] dark:text-white'
+                              : 'text-zinc-700 hover:bg-zinc-200/50 dark:text-zinc-300 dark:hover:bg-zinc-800/55 dark:hover:text-white'
                           }`}
                         >
                           <button
@@ -297,8 +310,8 @@ export function Sidebar({
                             <MessageSquare
                               className={`h-3.5 w-3.5 shrink-0 ${
                                 isActive
-                                  ? 'text-blue-600 dark:text-blue-400'
-                                  : 'text-slate-400 dark:text-slate-500'
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-zinc-400 dark:text-zinc-500'
                               }`}
                             />
                             <span className="truncate text-[13px] font-medium">{conv.title}</span>
@@ -316,10 +329,10 @@ export function Sidebar({
                               onClick={() => onToggleSaveConversation(conv.id)}
                               aria-label={conv.saved ? 'Remove from saved chats' : 'Save chat'}
                               title={conv.saved ? 'Saved' : 'Save chat'}
-                              className={`rounded-lg p-1.5 hover:bg-white dark:hover:bg-slate-700/70 ${
+                              className={`rounded-lg p-1.5 hover:bg-white dark:hover:bg-zinc-700/70 ${
                                 conv.saved
-                                  ? 'text-blue-600 dark:text-blue-400'
-                                  : 'text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200'
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-200'
                               }`}
                             >
                               <Bookmark
@@ -332,7 +345,7 @@ export function Sidebar({
                               onClick={() => startRename(conv)}
                               aria-label={`Rename ${conv.title}`}
                               title="Rename"
-                              className="rounded-lg p-1.5 text-slate-400 hover:bg-white hover:text-slate-700 dark:text-slate-500 dark:hover:bg-slate-700/70 dark:hover:text-slate-200"
+                              className="rounded-lg p-1.5 text-zinc-400 hover:bg-white hover:text-zinc-700 dark:text-zinc-500 dark:hover:bg-zinc-700/70 dark:hover:text-zinc-200"
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </button>
@@ -341,7 +354,7 @@ export function Sidebar({
                               onClick={() => onDeleteConversation(conv.id)}
                               aria-label={`Delete ${conv.title}`}
                               title="Delete"
-                              className="rounded-lg p-1.5 text-slate-400 hover:bg-white hover:text-red-600 dark:text-slate-500 dark:hover:bg-slate-700/70 dark:hover:text-red-400"
+                              className="rounded-lg p-1.5 text-zinc-400 hover:bg-white hover:text-red-600 dark:text-zinc-500 dark:hover:bg-zinc-700/70 dark:hover:text-red-400"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -357,28 +370,27 @@ export function Sidebar({
         </>
       )}
 
-      {/* Footer: Dark Mode Toggle, Google Gemini Branding, Account */}
-      <div className="shrink-0 space-y-2 border-t border-slate-200/80 p-3 dark:border-slate-800/80">
-        {/* Dark Mode Toggle */}
+      {/* Footer: Dark Mode Toggle, Account, Google Gemini Branding */}
+      <div className="shrink-0 space-y-2 border-t border-zinc-200/80 p-3 dark:border-zinc-800/80">
         <button
           type="button"
           role="switch"
           aria-checked={theme === 'dark'}
           onClick={onToggleTheme}
-          className="flex min-h-[42px] w-full items-center justify-between rounded-xl px-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-200/60 dark:text-slate-300 dark:hover:bg-slate-800/60"
+          className="flex min-h-[42px] w-full items-center justify-between rounded-xl px-2.5 text-sm font-medium text-zinc-700 transition-colors hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-800/60"
         >
           <span className="flex items-center gap-2.5">
             {theme === 'dark' ? (
-              <Moon className="h-4 w-4 text-blue-400" />
+              <Moon className="h-4 w-4 text-emerald-400" />
             ) : (
-              <Sun className="h-4 w-4 text-blue-600" />
+              <Sun className="h-4 w-4 text-emerald-600" />
             )}
             <span>Dark Mode</span>
           </span>
           <span
             aria-hidden="true"
             className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-              theme === 'dark' ? 'bg-blue-600' : 'bg-slate-300'
+              theme === 'dark' ? 'bg-emerald-600' : 'bg-zinc-300'
             }`}
           >
             <span
@@ -389,7 +401,6 @@ export function Sidebar({
           </span>
         </button>
 
-        {/* Account / Profile */}
         {user ? (
           <button
             type="button"
@@ -397,16 +408,16 @@ export function Sidebar({
               onOpenSettings();
               onCloseMobile();
             }}
-            className="flex min-h-[46px] w-full items-center gap-2.5 rounded-xl px-2.5 text-left transition-colors hover:bg-slate-200/60 dark:hover:bg-slate-800/60"
+            className="flex min-h-[46px] w-full items-center gap-2.5 rounded-xl px-2.5 text-left transition-colors hover:bg-zinc-200/60 dark:hover:bg-zinc-800/60"
           >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-semibold text-white">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-xs font-semibold text-white">
               {user.name.slice(0, 1).toUpperCase()}
             </div>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+              <div className="truncate text-xs font-semibold text-zinc-900 dark:text-white">
                 {user.name}
               </div>
-              <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
                 {user.email}
               </div>
             </div>
@@ -418,18 +429,17 @@ export function Sidebar({
               onOpenAuth();
               onCloseMobile();
             }}
-            className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 text-left text-xs font-semibold text-slate-800 transition-colors hover:border-blue-400 hover:text-blue-600 dark:border-slate-800 dark:bg-[#0F172A] dark:text-slate-200 dark:hover:border-blue-500/60 dark:hover:text-blue-400"
+            className="flex min-h-[42px] w-full items-center gap-2.5 rounded-xl border border-zinc-200 bg-white px-3 text-left text-xs font-semibold text-zinc-800 transition-colors hover:border-emerald-400 hover:text-emerald-600 dark:border-zinc-800 dark:bg-[#171B1E] dark:text-zinc-200 dark:hover:border-emerald-500/60 dark:hover:text-emerald-400"
           >
-            <User className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <User className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
             <span className="truncate">Sign In / Create Account</span>
           </button>
         )}
 
-        {/* Google Gemini Branding */}
-        <div className="flex items-center justify-center gap-1.5 pt-1 text-[11px] text-slate-500 dark:text-slate-400">
+        <div className="flex items-center justify-center gap-1.5 pt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
           <GeminiMark size={13} />
           <span>Powered by</span>
-          <span className="font-semibold text-slate-700 dark:text-slate-200">Google Gemini</span>
+          <span className="font-semibold text-zinc-700 dark:text-zinc-200">Google Gemini</span>
         </div>
       </div>
     </div>

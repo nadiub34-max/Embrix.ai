@@ -33,24 +33,68 @@ import {
   sanitizeTurns,
 } from './server/ai/providers/textProvider.ts';
 import { imageProvider } from './server/ai/providers/imageProvider.ts';
+import {
+  MAX_PDF_BYTES,
+  detectExtensionKind,
+  validateAttachmentUpload,
+} from './server/ai/fileValidation.ts';
 import type { ChatMessage } from './src/types/ai.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 
-const pdfUpload = multer({
+const VALID_ASPECT_RATIOS = new Set(['1:1', '16:9', '4:3', '3:4']);
+
+const attachmentUpload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 10 * 1024 * 1024,
+    fileSize: MAX_PDF_BYTES,
   },
   fileFilter: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    if (file.mimetype === 'application/pdf' || ext === '.pdf') {
+    const detected = detectExtensionKind(file.originalname, file.mimetype);
+    if (detected) {
       cb(null, true);
     } else {
-      cb(new Error('Only PDF files (.pdf) are supported.'));
+      cb(
+        new Error(
+          'Unsupported file type. Upload a PDF (.pdf) or an image (.jpg, .jpeg, .png, .webp).'
+        )
+      );
     }
   },
 });
+
+function formatUploadError(uploadErr: unknown): { status: number; message: string } {
+  if (uploadErr && typeof uploadErr === 'object' && 'code' in uploadErr) {
+    const code = (uploadErr as { code?: string }).code;
+    if (code === 'LIMIT_FILE_SIZE') {
+      return {
+        status: 413,
+        message: 'File is too large. Maximum supported size is 25 MB for PDFs and 10 MB for images.',
+      };
+    }
+  }
+  return {
+    status: 400,
+    message: uploadErr instanceof Error ? uploadErr.message : 'Invalid file upload.',
+  };
+}
+
+function mapImageErrorStatus(code?: string): number {
+  switch (code) {
+    case 'BILLING_REQUIRED':
+      return 429;
+    case 'API_KEY_INVALID':
+      return 403;
+    case 'AI_NOT_CONFIGURED':
+      return 503;
+    case 'MODEL_NOT_FOUND':
+      return 404;
+    case 'SAFETY_BLOCKED':
+      return 400;
+    default:
+      return 502;
+  }
+}
 
 async function startServer() {
   const app = express();
@@ -114,6 +158,7 @@ async function startServer() {
         writer: hasGeminiKey,
         pdf: hasGeminiKey,
         image: imageProvider.isConnected(),
+        imageModel: imageProvider.model,
         webSearch: isWebSearchEnabled(),
       },
     });
@@ -314,7 +359,7 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  // --- Unified Conversational AI Endpoint (JSON or multipart PDF) ---
+  // --- Unified Conversational AI Endpoint (JSON or multipart PDF/Image) ---
   app.post('/api/ai/converse', (req, res) => {
     const contentType = req.headers['content-type'] || '';
     const handleConverse = async (rawMessages: unknown, file?: Express.Multer.File) => {
@@ -322,17 +367,38 @@ async function startServer() {
         const parsedMessages = typeof rawMessages === 'string' ? JSON.parse(rawMessages) : rawMessages;
         const messages = sanitizeTurns(parsedMessages);
 
+        let attachment:
+          | {
+              bytes: Uint8Array;
+              filename: string;
+              sizeBytes: number;
+              kind: 'pdf' | 'image';
+              mimeType: 'application/pdf' | 'image/jpeg' | 'image/png' | 'image/webp';
+            }
+          | undefined;
+
         if (file) {
-          const header = file.buffer.subarray(0, 5).toString('ascii');
-          if (header !== '%PDF-') {
-            res.status(400).json({ error: 'The uploaded file does not appear to be a valid PDF document.' });
+          const validation = validateAttachmentUpload({
+            filename: file.originalname,
+            mimeType: file.mimetype,
+            bytes: new Uint8Array(file.buffer),
+          });
+          if (!validation.ok) {
+            res.status(validation.status).json({ error: validation.error });
             return;
           }
+          attachment = {
+            bytes: new Uint8Array(file.buffer),
+            filename: validation.filename,
+            sizeBytes: file.buffer.byteLength,
+            kind: validation.kind,
+            mimeType: validation.mimeType,
+          };
         }
 
         const hasUserContent = messages.some((m) => m.role === 'user' && m.content.trim().length > 0);
-        if (!hasUserContent && !file) {
-          res.status(400).json({ error: 'Please enter a message or attach a PDF file.' });
+        if (!hasUserContent && !attachment) {
+          res.status(400).json({ error: 'Please enter a message or attach a PDF or image file.' });
           return;
         }
 
@@ -345,9 +411,7 @@ async function startServer() {
 
         const result = await converseWithAssistant({
           messages,
-          pdfBuffer: file?.buffer,
-          pdfFilename: file ? path.basename(file.originalname) : undefined,
-          pdfSizeBytes: file?.size,
+          attachment,
           signal: abortController.signal,
         });
 
@@ -362,9 +426,10 @@ async function startServer() {
     };
 
     if (contentType.includes('multipart/form-data')) {
-      pdfUpload.single('file')(req, res, (uploadErr) => {
+      attachmentUpload.single('file')(req, res, (uploadErr) => {
         if (uploadErr) {
-          res.status(400).json({ error: uploadErr.message || 'Invalid PDF upload.' });
+          const formatted = formatUploadError(uploadErr);
+          res.status(formatted.status).json({ error: formatted.message });
           return;
         }
         void handleConverse(req.body?.messages, req.file);
@@ -381,17 +446,38 @@ async function startServer() {
         const parsedMessages = typeof rawMessages === 'string' ? JSON.parse(rawMessages) : rawMessages;
         const messages = sanitizeTurns(parsedMessages);
 
+        let attachment:
+          | {
+              bytes: Uint8Array;
+              filename: string;
+              sizeBytes: number;
+              kind: 'pdf' | 'image';
+              mimeType: 'application/pdf' | 'image/jpeg' | 'image/png' | 'image/webp';
+            }
+          | undefined;
+
         if (file) {
-          const header = file.buffer.subarray(0, 5).toString('ascii');
-          if (header !== '%PDF-') {
-            res.status(400).json({ error: 'The uploaded file does not appear to be a valid PDF document.' });
+          const validation = validateAttachmentUpload({
+            filename: file.originalname,
+            mimeType: file.mimetype,
+            bytes: new Uint8Array(file.buffer),
+          });
+          if (!validation.ok) {
+            res.status(validation.status).json({ error: validation.error });
             return;
           }
+          attachment = {
+            bytes: new Uint8Array(file.buffer),
+            filename: validation.filename,
+            sizeBytes: file.buffer.byteLength,
+            kind: validation.kind,
+            mimeType: validation.mimeType,
+          };
         }
 
         const hasUserContent = messages.some((m) => m.role === 'user' && m.content.trim().length > 0);
-        if (!hasUserContent && !file) {
-          res.status(400).json({ error: 'Please enter a message or attach a PDF file.' });
+        if (!hasUserContent && !attachment) {
+          res.status(400).json({ error: 'Please enter a message or attach a PDF or image file.' });
           return;
         }
 
@@ -418,9 +504,7 @@ async function startServer() {
           await converseStream(
             {
               messages,
-              pdfBuffer: file?.buffer,
-              pdfFilename: file ? path.basename(file.originalname) : undefined,
-              pdfSizeBytes: file?.size,
+              attachment,
               signal: abortController.signal,
             },
             {
@@ -448,9 +532,10 @@ async function startServer() {
     };
 
     if (contentType.includes('multipart/form-data')) {
-      pdfUpload.single('file')(req, res, (uploadErr) => {
+      attachmentUpload.single('file')(req, res, (uploadErr) => {
         if (uploadErr) {
-          res.status(400).json({ error: uploadErr.message || 'Invalid PDF upload.' });
+          const formatted = formatUploadError(uploadErr);
+          res.status(formatted.status).json({ error: formatted.message });
           return;
         }
         void handleStream(req.body?.messages, req.file);
@@ -458,6 +543,39 @@ async function startServer() {
     } else {
       void handleStream(req.body?.messages);
     }
+  });
+
+  // --- Dedicated Real AI Image Generation Endpoint ---
+  app.post('/api/ai/image', async (req, res) => {
+    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+    const style = typeof req.body?.style === 'string' ? req.body.style.trim().slice(0, 60) : 'Natural';
+    const rawRatio = typeof req.body?.aspectRatio === 'string' ? req.body.aspectRatio.trim() : '1:1';
+    const aspectRatio = (VALID_ASPECT_RATIOS.has(rawRatio) ? rawRatio : '1:1') as
+      | '1:1'
+      | '16:9'
+      | '4:3'
+      | '3:4';
+
+    if (!prompt) {
+      res.status(400).json({ error: 'Please enter a prompt describing the image you want to create.' });
+      return;
+    }
+    if (prompt.length > 1000) {
+      res.status(400).json({ error: 'Image prompt must be 1000 characters or fewer.' });
+      return;
+    }
+
+    const image = await imageProvider.generate({ prompt, style, aspectRatio });
+    if (image.connected && image.imageDataUrl) {
+      res.json({ image });
+      return;
+    }
+
+    res.status(mapImageErrorStatus(image.errorCode)).json({
+      error: image.message || 'Could not generate image.',
+      code: image.errorCode || 'IMAGE_GENERATION_FAILED',
+      image,
+    });
   });
 
   app.post('/api/ai/website/preview', (req, res) => {
@@ -471,6 +589,7 @@ async function startServer() {
   const postOnlyRoutes = [
     '/api/ai/converse',
     '/api/ai/converse/stream',
+    '/api/ai/image',
     '/api/ai/website/preview',
     '/api/auth/signup',
     '/api/auth/signin',
@@ -503,7 +622,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Embrix AI server running on http://0.0.0.0:${PORT}`);
+    console.log(`PakMind.Ai server running on http://0.0.0.0:${PORT}`);
   });
 }
 

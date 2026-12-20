@@ -2,6 +2,7 @@ import type {
   ChatMessage,
   Conversation,
   ConverseResponse,
+  ImageArtifact,
   ToolCapabilityStatus,
   UserProfile,
 } from '../types/ai';
@@ -14,7 +15,7 @@ export function setAuthToken(token: string | null) {
 
 function buildHeaders(extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = {
-    'X-Requested-With': 'EMBRIX',
+    'X-Requested-With': 'PAKMIND',
     ...extra,
   };
   if (inMemoryAuthToken) {
@@ -133,12 +134,14 @@ export async function deleteConversationApi(id: string): Promise<void> {
 
 export async function sendConversationTurn(input: {
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  file?: File | null;
   pdfFile?: File | null;
 }): Promise<ConverseResponse> {
-  if (input.pdfFile) {
+  const attached = input.file || input.pdfFile || null;
+  if (attached) {
     const formData = new FormData();
     formData.append('messages', JSON.stringify(input.messages));
-    formData.append('file', input.pdfFile);
+    formData.append('file', attached);
     return requestJson('/api/ai/converse', {
       method: 'POST',
       body: formData,
@@ -151,9 +154,58 @@ export async function sendConversationTurn(input: {
   });
 }
 
+export async function generateImageApi(
+  input: {
+    prompt: string;
+    aspectRatio?: '1:1' | '16:9' | '4:3' | '3:4';
+    style?: string;
+  },
+  options?: { signal?: AbortSignal }
+): Promise<{
+  ok: boolean;
+  image: ImageArtifact;
+  error?: string;
+  code?: string;
+}> {
+  const response = await fetch('/api/ai/image', {
+    method: 'POST',
+    credentials: 'include',
+    headers: buildHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(input),
+    signal: options?.signal,
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    image?: ImageArtifact;
+    error?: string;
+    code?: string;
+  };
+
+  if (response.ok && data.image?.connected && data.image.imageDataUrl) {
+    return { ok: true, image: data.image };
+  }
+
+  const fallbackImage: ImageArtifact = data.image || {
+    connected: false,
+    prompt: input.prompt,
+    style: input.style || 'Natural',
+    aspectRatio: input.aspectRatio || '1:1',
+    errorCode: data.code || 'IMAGE_GENERATION_FAILED',
+    message: data.error || `Image generation failed (${response.status}).`,
+  };
+
+  return {
+    ok: false,
+    image: fallbackImage,
+    error: fallbackImage.message,
+    code: fallbackImage.errorCode,
+  };
+}
+
 export async function streamConversationTurn(
   input: {
     messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+    file?: File | null;
     pdfFile?: File | null;
   },
   callbacks: {
@@ -163,12 +215,13 @@ export async function streamConversationTurn(
   },
   options?: { signal?: AbortSignal }
 ): Promise<void> {
-  const isFormData = Boolean(input.pdfFile);
+  const attached = input.file || input.pdfFile || null;
+  const isFormData = Boolean(attached);
   let body: BodyInit;
-  if (input.pdfFile) {
+  if (attached) {
     const formData = new FormData();
     formData.append('messages', JSON.stringify(input.messages));
-    formData.append('file', input.pdfFile);
+    formData.append('file', attached);
     body = formData;
   } else {
     body = JSON.stringify({ messages: input.messages });
@@ -292,14 +345,47 @@ export function loadLocalConversations(): Conversation[] {
   }
 }
 
+function stripMediaPayloads(conv: Conversation): Conversation {
+  return {
+    ...conv,
+    messages: conv.messages.map((m) => ({
+      ...m,
+      attachment: m.attachment ? { ...m.attachment, previewDataUrl: undefined } : undefined,
+      image: m.image
+        ? {
+            ...m.image,
+            imageDataUrl: undefined,
+          }
+        : undefined,
+    })),
+  };
+}
+
 export function saveLocalConversations(conversations: Conversation[]): void {
-  let list = conversations.slice(0, 40);
-  while (list.length > 0) {
+  const list = conversations.slice(0, 40);
+  // 1) Try saving full conversations
+  try {
+    localStorage.setItem(LOCAL_CHATS_KEY, JSON.stringify(list));
+    return;
+  } catch {
+    // Quota exceeded — strip large image payloads from older chats first so text history stays intact
+  }
+
+  const strippedOlder = list.map((conv, idx) => (idx >= 3 ? stripMediaPayloads(conv) : conv));
+  try {
+    localStorage.setItem(LOCAL_CHATS_KEY, JSON.stringify(strippedOlder));
+    return;
+  } catch {
+    // Still too large — strip media payloads from all chats while keeping text history
+  }
+
+  let strippedAll = list.map(stripMediaPayloads);
+  while (strippedAll.length > 0) {
     try {
-      localStorage.setItem(LOCAL_CHATS_KEY, JSON.stringify(list));
+      localStorage.setItem(LOCAL_CHATS_KEY, JSON.stringify(strippedAll));
       return;
     } catch {
-      list = list.slice(0, Math.max(0, list.length - 5));
+      strippedAll = strippedAll.slice(0, Math.max(0, strippedAll.length - 5));
     }
   }
 }

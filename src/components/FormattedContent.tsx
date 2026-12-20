@@ -12,7 +12,7 @@ function renderInline(text: string): ReactNode[] {
       return (
         <code
           key={i}
-          className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[0.86em] text-blue-700 dark:bg-slate-800/90 dark:text-blue-300"
+          className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[0.86em] text-emerald-700 dark:bg-zinc-800/90 dark:text-emerald-300"
         >
           {part.slice(1, -1)}
         </code>
@@ -20,7 +20,7 @@ function renderInline(text: string): ReactNode[] {
     }
     if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
       return (
-        <strong key={i} className="font-semibold text-slate-950 dark:text-white">
+        <strong key={i} className="font-semibold text-zinc-950 dark:text-white">
           {part.slice(2, -2)}
         </strong>
       );
@@ -43,7 +43,7 @@ function renderInline(text: string): ReactNode[] {
             href={safeHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-blue-600 underline underline-offset-2 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+            className="text-emerald-600 underline underline-offset-2 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
           >
             {label}
           </a>
@@ -69,15 +69,15 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-2xl border border-slate-200 bg-[#070D1A] text-slate-100 dark:border-slate-800">
-      <div className="flex items-center justify-between border-b border-slate-800/90 bg-[#0B1222] px-4 py-2 text-xs text-slate-400">
+    <div className="my-3 overflow-hidden rounded-2xl border border-zinc-200 bg-[#0D1012] text-zinc-100 dark:border-zinc-800">
+      <div className="flex items-center justify-between border-b border-zinc-800/90 bg-[#14181B] px-4 py-2 text-xs text-zinc-400">
         <span className="font-mono">{language || 'code'}</span>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
+          className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
         >
-          {copied ? <Check className="h-3.5 w-3.5 text-blue-400" /> : <Copy className="h-3.5 w-3.5" />}
+          {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
           <span>{copied ? 'Copied' : 'Copy'}</span>
         </button>
       </div>
@@ -107,7 +107,7 @@ export const FormattedContent = memo(function FormattedContent({ text }: Formatt
   const segments = text.split(/(```[\s\S]*?```)/g);
 
   return (
-    <div className="space-y-3 text-[15px] leading-relaxed text-slate-800 break-words dark:text-slate-200">
+    <div className="space-y-3 text-[15px] leading-relaxed break-words text-zinc-800 dark:text-zinc-200">
       {segments.map((segment, segIdx) => {
         if (segment.startsWith('```') && segment.endsWith('```')) {
           const inner = segment.slice(3, -3);
@@ -127,7 +127,7 @@ export const FormattedContent = memo(function FormattedContent({ text }: Formatt
             elements.push(
               <ul
                 key={`${keyPrefix}-ul`}
-                className="list-disc space-y-1.5 pl-5 text-slate-800 dark:text-slate-200"
+                className="list-disc space-y-1.5 pl-5 text-zinc-800 dark:text-zinc-200"
               >
                 {listItems.map((item, idx) => (
                   <li key={idx}>{renderInline(item)}</li>
@@ -140,7 +140,7 @@ export const FormattedContent = memo(function FormattedContent({ text }: Formatt
             elements.push(
               <ol
                 key={`${keyPrefix}-ol`}
-                className="list-decimal space-y-1.5 pl-5 text-slate-800 dark:text-slate-200"
+                className="list-decimal space-y-1.5 pl-5 text-zinc-800 dark:text-zinc-200"
               >
                 {orderedItems.map((item, idx) => (
                   <li key={idx}>{renderInline(item)}</li>
@@ -160,7 +160,6 @@ export const FormattedContent = memo(function FormattedContent({ text }: Formatt
             continue;
           }
 
-          // Markdown table detection
           if (
             line.includes('|') &&
             i + 1 < lines.length &&
@@ -179,26 +178,26 @@ export const FormattedContent = memo(function FormattedContent({ text }: Formatt
             elements.push(
               <div
                 key={key}
-                className="my-3 overflow-hidden overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800"
+                className="my-3 overflow-hidden overflow-x-auto rounded-2xl border border-zinc-200 dark:border-zinc-800"
               >
                 <table className="w-full border-collapse text-left text-sm tabular-nums">
-                  <thead className="bg-slate-50 text-xs font-semibold text-slate-700 dark:bg-[#0A101E] dark:text-slate-200">
+                  <thead className="bg-zinc-50 text-xs font-semibold text-zinc-700 dark:bg-[#14181B] dark:text-zinc-200">
                     <tr>
                       {headers.map((h, hIdx) => (
                         <th
                           key={hIdx}
-                          className="border-b border-slate-200 px-3.5 py-2.5 dark:border-slate-800"
+                          className="border-b border-zinc-200 px-3.5 py-2.5 dark:border-zinc-800"
                         >
                           {renderInline(h)}
                         </th>
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 bg-white dark:divide-slate-800/70 dark:bg-[#070C17]">
+                  <tbody className="divide-y divide-zinc-100 bg-white dark:divide-zinc-800/70 dark:bg-[#101315]">
                     {rows.map((row, rIdx) => (
-                      <tr key={rIdx} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/35">
+                      <tr key={rIdx} className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/35">
                         {headers.map((_, cIdx) => (
-                          <td key={cIdx} className="px-3.5 py-2 text-slate-700 dark:text-slate-300">
+                          <td key={cIdx} className="px-3.5 py-2 text-zinc-700 dark:text-zinc-300">
                             {renderInline(row[cIdx] ?? '')}
                           </td>
                         ))}
@@ -213,7 +212,7 @@ export const FormattedContent = memo(function FormattedContent({ text }: Formatt
 
           if (line.trim() === '---' || line.trim() === '***') {
             flushLists(key);
-            elements.push(<hr key={key} className="my-3 border-slate-200 dark:border-slate-800" />);
+            elements.push(<hr key={key} className="my-3 border-zinc-200 dark:border-zinc-800" />);
             continue;
           }
 
@@ -222,7 +221,7 @@ export const FormattedContent = memo(function FormattedContent({ text }: Formatt
             elements.push(
               <blockquote
                 key={key}
-                className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-700 dark:border-slate-800 dark:bg-[#0A101E] dark:text-slate-300"
+                className="rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm text-zinc-700 dark:border-zinc-800 dark:bg-[#111416] dark:text-zinc-300"
               >
                 {renderInline(line.slice(2))}
               </blockquote>
@@ -233,7 +232,7 @@ export const FormattedContent = memo(function FormattedContent({ text }: Formatt
           if (line.startsWith('### ')) {
             flushLists(key);
             elements.push(
-              <h4 key={key} className="pt-1.5 text-base font-semibold text-slate-900 dark:text-white">
+              <h4 key={key} className="pt-1.5 text-base font-semibold text-zinc-900 dark:text-white">
                 {renderInline(line.slice(4))}
               </h4>
             );
@@ -242,7 +241,7 @@ export const FormattedContent = memo(function FormattedContent({ text }: Formatt
           if (line.startsWith('## ')) {
             flushLists(key);
             elements.push(
-              <h3 key={key} className="pt-1.5 text-lg font-semibold text-slate-900 dark:text-white">
+              <h3 key={key} className="pt-1.5 text-lg font-semibold text-zinc-900 dark:text-white">
                 {renderInline(line.slice(3))}
               </h3>
             );
@@ -251,7 +250,7 @@ export const FormattedContent = memo(function FormattedContent({ text }: Formatt
           if (line.startsWith('# ')) {
             flushLists(key);
             elements.push(
-              <h2 key={key} className="pt-1.5 text-xl font-semibold text-slate-900 dark:text-white">
+              <h2 key={key} className="pt-1.5 text-xl font-semibold text-zinc-900 dark:text-white">
                 {renderInline(line.slice(2))}
               </h2>
             );
@@ -274,7 +273,7 @@ export const FormattedContent = memo(function FormattedContent({ text }: Formatt
 
           flushLists(key);
           elements.push(
-            <p key={key} className="text-slate-800 dark:text-slate-200">
+            <p key={key} className="text-zinc-800 dark:text-zinc-200">
               {renderInline(line)}
             </p>
           );

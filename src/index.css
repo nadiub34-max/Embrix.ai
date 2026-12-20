@@ -6,11 +6,11 @@
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --color-electric-500: #3b82f6;
-  --color-electric-600: #2563eb;
-  --color-navy-950: #050811;
-  --color-navy-900: #0a101e;
-  --color-navy-850: #0f172a;
+  --color-emerald-brand: #10b981;
+  --color-emerald-deep: #059669;
+  --color-charcoal-950: #0b0d0e;
+  --color-charcoal-900: #111416;
+  --color-charcoal-850: #171b1e;
 }
 
 @layer base {
@@ -39,14 +39,13 @@
   }
 }
 
-/* Subtle custom scrollbars for chat & sidebar */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+  scrollbar-color: rgba(113, 113, 122, 0.35) transparent;
 }
 
 .dark * {
-  scrollbar-color: rgba(71, 85, 105, 0.55) transparent;
+  scrollbar-color: rgba(82, 82, 91, 0.6) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -59,16 +58,16 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background-color: rgba(148, 163, 184, 0.35);
+  background-color: rgba(113, 113, 122, 0.35);
   border-radius: 9999px;
 }
 
 .dark ::-webkit-scrollbar-thumb {
-  background-color: rgba(71, 85, 105, 0.55);
+  background-color: rgba(82, 82, 91, 0.6);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(59, 130, 246, 0.65);
+  background-color: rgba(16, 185, 129, 0.7);
 }
 
 @media (prefers-reduced-motion: reduce) {

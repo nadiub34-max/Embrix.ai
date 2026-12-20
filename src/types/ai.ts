@@ -8,6 +8,8 @@ export interface ToolCapabilityStatus {
   writer: boolean;
   pdf: boolean;
   image: boolean;
+  webSearch?: boolean;
+  imageModel?: string;
 }
 
 export interface WebsiteArtifact {
@@ -35,13 +37,21 @@ export interface ImageArtifact {
   prompt: string;
   style: string;
   aspectRatio: string;
+  model?: string;
+  errorCode?: string;
   message?: string;
 }
 
-export interface PdfAttachmentMeta {
+export interface FileAttachmentMeta {
   filename: string;
   fileSizeBytes: number;
+  kind: 'pdf' | 'image';
+  mimeType?: string;
+  previewDataUrl?: string;
 }
+
+// Legacy alias kept for compatibility
+export type PdfAttachmentMeta = FileAttachmentMeta;
 
 export interface ChatMessage {
   id: string;
@@ -49,7 +59,7 @@ export interface ChatMessage {
   content: string;
   timestamp: string;
   routedTool?: AiToolId;
-  attachment?: PdfAttachmentMeta;
+  attachment?: FileAttachmentMeta;
   website?: WebsiteArtifact;
   thumbnail?: ThumbnailArtifact;
   image?: ImageArtifact;
@@ -80,5 +90,5 @@ export interface ConverseResponse {
   website?: WebsiteArtifact;
   thumbnail?: ThumbnailArtifact;
   image?: ImageArtifact;
-  attachment?: PdfAttachmentMeta;
+  attachment?: FileAttachmentMeta;
 }

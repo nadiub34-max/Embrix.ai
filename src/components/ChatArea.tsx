@@ -1,66 +1,103 @@
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowUp,
   Check,
   Code2,
   Copy,
+  Download,
   FileText,
-  GraduationCap,
+  History,
   Image as ImageIcon,
-  Lightbulb,
   Loader2,
   Menu,
+  MessageSquarePlus,
   PanelLeft,
   Paperclip,
   Pencil,
-  PenTool,
   Plus,
   RotateCcw,
   Settings,
   Square,
+  Upload,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { ChatMessage } from '../types/ai';
 import { FormattedContent } from './FormattedContent';
-import { EmbrixLogo } from './Logo';
+import { PakMindLogo } from './Logo';
 import type { WorkspaceView } from './Sidebar';
 import { ThumbnailCard } from './ThumbnailCard';
 import { WebsitePreviewCard } from './WebsitePreviewCard';
 
-interface QuickAction {
-  label: string;
-  description: string;
-  prompt: string;
-  icon: typeof PenTool;
+const MAX_PDF_BYTES = 25 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const ASPECT_RATIOS = ['1:1', '16:9', '4:3', '3:4'] as const;
+type AspectRatioOption = (typeof ASPECT_RATIOS)[number];
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-const QUICK_ACTIONS: QuickAction[] = [
-  {
-    label: 'Write a Story',
-    description: 'Short fiction, scripts & drafts',
-    prompt: 'Write an engaging short sci-fi story about a solo traveler discovering an ancient ocean beneath Europa.',
-    icon: PenTool,
-  },
-  {
-    label: 'Generate Image',
-    description: 'Visual concepts & AI artwork',
-    prompt: 'Generate an image of a sleek electric blue sports car parked in a rain-lit minimalist city at night.',
-    icon: ImageIcon,
-  },
-  {
-    label: 'Get Ideas',
-    description: 'Projects, content & business plans',
-    prompt: 'Give me 6 practical, modern app or website ideas I can build this weekend to solve everyday problems.',
-    icon: Lightbulb,
-  },
-  {
-    label: 'Study Help',
-    description: 'Clear explanations & practice',
-    prompt: 'Explain how neural networks learn in simple terms, with a short analogy and 3 quick review questions.',
-    icon: GraduationCap,
-  },
-];
+function classifyUpload(file: File): { ok: true; kind: 'pdf' | 'image' } | { ok: false; error: string } {
+  const lowerName = file.name.toLowerCase();
+  const lowerType = (file.type || '').toLowerCase();
+
+  const isPdf = lowerType === 'application/pdf' || lowerName.endsWith('.pdf');
+  const isImage =
+    lowerType === 'image/jpeg' ||
+    lowerType === 'image/jpg' ||
+    lowerType === 'image/png' ||
+    lowerType === 'image/webp' ||
+    lowerName.endsWith('.jpg') ||
+    lowerName.endsWith('.jpeg') ||
+    lowerName.endsWith('.png') ||
+    lowerName.endsWith('.webp');
+
+  if (!isPdf && !isImage) {
+    return {
+      ok: false,
+      error: 'Unsupported file type. Choose a PDF (.pdf) or an image (.jpg, .jpeg, .png, .webp).',
+    };
+  }
+  if (isPdf && file.size > MAX_PDF_BYTES) {
+    return {
+      ok: false,
+      error: `PDF is too large (${formatBytes(file.size)}). Maximum supported size is 25 MB.`,
+    };
+  }
+  if (isImage && file.size > MAX_IMAGE_BYTES) {
+    return {
+      ok: false,
+      error: `Image is too large (${formatBytes(file.size)}). Maximum supported image size is 10 MB.`,
+    };
+  }
+  if (file.size === 0) {
+    return { ok: false, error: 'The selected file is empty.' };
+  }
+  return { ok: true, kind: isPdf ? 'pdf' : 'image' };
+}
+
+function downloadDataUrlImage(dataUrl: string, prompt: string) {
+  const match = dataUrl.match(/^data:image\/([a-zA-Z0-9+]+);base64,/);
+  const ext = match?.[1] === 'jpeg' ? 'jpg' : match?.[1] || 'png';
+  const slug =
+    prompt
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'pakmind-image';
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = `${slug}.${ext}`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
 
 interface ExplorePrompt {
   id: string;
@@ -68,7 +105,7 @@ interface ExplorePrompt {
   title: string;
   summary: string;
   prompt: string;
-  action?: 'pdf';
+  action?: 'upload' | 'image';
 }
 
 const EXPLORE_CATEGORIES = [
@@ -86,57 +123,64 @@ const EXPLORE_PROMPTS: ExplorePrompt[] = [
     category: 'Websites & Code',
     title: 'Build a Portfolio Website',
     summary: 'Responsive HTML, CSS & JavaScript page with live preview and ZIP download.',
-    prompt: 'Create a modern minimalist developer portfolio website with dark mode, project grid, and contact form.',
+    prompt:
+      'Create a modern minimalist developer portfolio website with dark mode, project grid, and contact form.',
   },
   {
     id: 'debug-async',
     category: 'Websites & Code',
     title: 'Debug Async JavaScript',
     summary: 'Find race conditions, unhandled promises, and clean up API error handling.',
-    prompt: 'Show me common JavaScript async/await bugs and how to fix them with clean try/catch examples.',
+    prompt:
+      'Show me common JavaScript async/await bugs and how to fix them with clean try/catch examples.',
   },
   {
     id: 'short-story',
     category: 'Writing',
     title: 'Draft a Short Story',
-    summary: 'Original scene with crisp dialogue, pacing, and vivid atmosphere.',
-    prompt: 'Write a compelling 400-word mystery opening set inside a quiet late-night train station.',
+    summary: 'Original scene in English, Urdu, or Roman Urdu with crisp dialogue.',
+    prompt:
+      'Write a compelling 350-word story set in Lahore on a rainy evening near a quiet chai stall.',
   },
   {
     id: 'proposal',
     category: 'Writing',
     title: 'Client Business Proposal',
     summary: 'Structured scope, timeline, deliverables, and clear next steps.',
-    prompt: 'Write a concise, professional freelance web design proposal for a local coffee shop.',
+    prompt:
+      'Write a concise, professional freelance web design proposal for a local cafe in Islamabad.',
   },
   {
     id: 'startup-ideas',
     category: 'Ideas',
     title: 'Weekend Project Ideas',
     summary: 'Practical software and content ideas tailored to real user needs.',
-    prompt: 'Brainstorm 5 useful web tool ideas for students and freelancers with simple MVP scopes.',
+    prompt:
+      'Brainstorm 5 useful web tool ideas for Pakistani students and freelancers with simple MVP scopes.',
   },
   {
     id: 'study-plan',
     category: 'Study Help',
     title: '7-Day Study Roadmap',
     summary: 'Focused daily milestones with active recall and quick self-tests.',
-    prompt: 'Build a realistic 7-day study plan to learn Python fundamentals from scratch in 1 hour a day.',
+    prompt:
+      'Build a realistic 7-day study plan to learn Python fundamentals from scratch in 1 hour a day.',
   },
   {
-    id: 'youtube-thumbnail',
+    id: 'image-gen',
     category: 'Media & PDFs',
-    title: 'Create a 1280×720 Thumbnail',
-    summary: 'Bold editable thumbnail card ready to export as PNG.',
-    prompt: 'Make a bold high-contrast YouTube thumbnail for a video titled Build AI Apps Fast.',
+    title: 'Generate an AI Image',
+    summary: 'Describe any scene and generate a real image with Gemini.',
+    prompt: '',
+    action: 'image',
   },
   {
     id: 'pdf-summary',
     category: 'Media & PDFs',
-    title: 'Analyze a PDF Document',
-    summary: 'Upload any PDF up to 10 MB to extract summaries, tables, and takeaways.',
+    title: 'Analyze a PDF or Image',
+    summary: 'Upload PDFs (up to 25 MB) or JPG, PNG, WEBP images for instant analysis.',
     prompt: '',
-    action: 'pdf',
+    action: 'upload',
   },
 ];
 
@@ -148,10 +192,12 @@ interface ChatAreaProps {
   isLoading: boolean;
   error: string | null;
   onToggleSidebar: () => void;
+  onOpenHistory: () => void;
   onNewChat: () => void;
   onExitExplore: () => void;
   onOpenSettings: () => void;
-  onSendMessage: (text: string, pdfFile?: File | null) => Promise<void>;
+  onSendMessage: (text: string, file?: File | null) => Promise<void>;
+  onGenerateImage: (prompt: string, aspectRatio: AspectRatioOption) => Promise<void>;
   onStopGenerating: () => void;
   onRegenerateLast: () => Promise<void>;
   onEditUserMessage: (messageId: string, newText: string) => Promise<void>;
@@ -165,17 +211,23 @@ export function ChatArea({
   isLoading,
   error,
   onToggleSidebar,
+  onOpenHistory,
   onNewChat,
   onExitExplore,
   onOpenSettings,
   onSendMessage,
+  onGenerateImage,
   onStopGenerating,
   onRegenerateLast,
   onEditUserMessage,
 }: ChatAreaProps) {
   const [input, setInput] = useState('');
-  const [attachedPdf, setAttachedPdf] = useState<File | null>(null);
+  const [attachedFile, setAttachedFile] = useState<File | null>(null);
+  const [attachedKind, setAttachedKind] = useState<'pdf' | 'image' | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
+  const [imageMode, setImageMode] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState<AspectRatioOption>('1:1');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
@@ -193,17 +245,38 @@ export function ChatArea({
     return EXPLORE_PROMPTS.filter((item) => item.category === exploreCategory);
   }, [exploreCategory]);
 
-  // Reset draft & focus input immediately when switching to or creating a new chat
+  // Clean up object URLs on change or unmount (prevents memory leaks on Android Chrome)
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
+  const clearAttachment = () => {
+    setAttachedFile(null);
+    setAttachedKind(null);
+    setPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setAttachError(null);
+  };
+
+  // Reset draft & focus input cleanly when switching to or creating a new chat
   useEffect(() => {
     setEditingMsgId(null);
-    setAttachError(null);
-    setAttachedPdf(null);
+    clearAttachment();
+    setImageMode(false);
     if (messages.length === 0 && activeView === 'chat') {
       setInput('');
-      setTimeout(() => {
+      const timer = window.setTimeout(() => {
         textareaRef.current?.focus();
-      }, 20);
+      }, 25);
+      return () => window.clearTimeout(timer);
     }
+    return undefined;
   }, [conversationId]);
 
   const lastMessage = messages[messages.length - 1];
@@ -227,7 +300,6 @@ export function ChatArea({
     isNearBottomRef.current = distanceFromBottom < 120;
   };
 
-  // Auto-resize textarea cleanly up to 160px
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -238,30 +310,60 @@ export function ChatArea({
   const handleFileChange = (file: File | null) => {
     setAttachError(null);
     if (!file) return;
-    const isPdf =
-      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-    if (!isPdf) {
-      setAttachError('Only PDF files (.pdf) are supported.');
+    const result = classifyUpload(file);
+    if (!result.ok) {
+      setAttachError(result.error);
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setAttachError('PDF file size must be 10 MB or less.');
-      return;
-    }
-    setAttachedPdf(file);
+
+    setImageMode(false);
+    setAttachedFile(file);
+    setAttachedKind(result.kind);
+    setPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return result.kind === 'image' ? URL.createObjectURL(file) : null;
+    });
+
     if (activeView === 'explore') {
       onExitExplore();
     }
+    window.setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 30);
+  };
+
+  const activateImageMode = () => {
+    clearAttachment();
+    setImageMode(true);
+    if (activeView === 'explore') {
+      onExitExplore();
+    }
+    window.setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 30);
   };
 
   const submitCurrent = async () => {
     const trimmed = input.trim();
-    if ((!trimmed && !attachedPdf) || isLoading) return;
-    const textToSend = trimmed || `Summarize ${attachedPdf?.name || 'this PDF'}.`;
-    const fileToSend = attachedPdf;
+    if (isLoading) return;
+
+    if (imageMode) {
+      if (!trimmed) return;
+      setInput('');
+      setImageMode(false);
+      await onGenerateImage(trimmed, aspectRatio);
+      return;
+    }
+
+    if (!trimmed && !attachedFile) return;
+    const defaultPrompt =
+      attachedKind === 'image'
+        ? `Describe and analyze this image (${attachedFile?.name || 'image'}).`
+        : `Summarize ${attachedFile?.name || 'this PDF'}.`;
+    const textToSend = trimmed || defaultPrompt;
+    const fileToSend = attachedFile;
     setInput('');
-    setAttachedPdf(null);
-    setAttachError(null);
+    clearAttachment();
     await onSendMessage(textToSend, fileToSend);
   };
 
@@ -274,24 +376,59 @@ export function ChatArea({
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(id);
-      setTimeout(() => setCopiedId(null), 1600);
+      window.setTimeout(() => setCopiedId(null), 1600);
     } catch {
       // Clipboard access denied
     }
   };
 
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
+  const canSend = imageMode ? Boolean(input.trim()) : Boolean(input.trim() || attachedFile);
+
+  const featureCards = [
+    {
+      id: 'new-chat',
+      label: 'New Chat',
+      description: 'Start a fresh conversation',
+      icon: MessageSquarePlus,
+      onClick: () => {
+        onNewChat();
+        window.setTimeout(() => textareaRef.current?.focus(), 30);
+      },
+    },
+    {
+      id: 'generate-image',
+      label: 'Generate Image',
+      description: 'Create images with a prompt',
+      icon: ImageIcon,
+      onClick: activateImageMode,
+    },
+    {
+      id: 'upload-file',
+      label: 'Upload File',
+      description: 'Images or PDFs up to 25 MB',
+      icon: Upload,
+      onClick: () => fileInputRef.current?.click(),
+    },
+    {
+      id: 'chat-history',
+      label: 'Chat History',
+      description: 'Search past conversations',
+      icon: History,
+      onClick: onOpenHistory,
+    },
+  ];
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col bg-white text-slate-900 dark:bg-[#050811] dark:text-slate-100">
-      {/* Compact Single-Row Header */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-2.5 backdrop-blur-sm dark:border-slate-800/80 dark:bg-[#050811]/95 sm:px-4">
+    <div className="flex min-w-0 flex-1 flex-col bg-white text-zinc-900 dark:bg-[#0B0D0E] dark:text-zinc-100">
+      {/* Clean Single-Row Header — No Pro button */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-zinc-200 bg-white/95 px-2.5 backdrop-blur-sm dark:border-zinc-800/80 dark:bg-[#0B0D0E]/95 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={onToggleSidebar}
             aria-label="Toggle sidebar menu"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800/80 dark:hover:text-white"
           >
             <Menu className="h-5 w-5 md:hidden" />
             <PanelLeft className="hidden h-5 w-5 md:block" />
@@ -299,17 +436,17 @@ export function ChatArea({
 
           <div className="flex min-w-0 items-center gap-2">
             <span className="md:hidden">
-              <EmbrixLogo size={24} />
+              <PakMindLogo size={24} />
             </span>
-            <span className="font-display text-sm font-bold tracking-tight text-slate-900 whitespace-nowrap dark:text-white md:hidden">
-              Embrix AI
+            <span className="font-display text-sm font-bold tracking-tight whitespace-nowrap text-zinc-900 dark:text-white md:hidden">
+              PakMind<span className="text-emerald-600 dark:text-emerald-400">.Ai</span>
             </span>
-            <span className="hidden truncate text-sm font-semibold text-slate-800 dark:text-slate-200 md:inline">
+            <span className="hidden truncate text-sm font-semibold text-zinc-800 dark:text-zinc-200 md:inline">
               {activeView === 'explore'
                 ? 'Explore Prompts'
                 : messages.length > 0
                   ? conversationTitle
-                  : 'New Chat'}
+                  : 'PakMind.Ai'}
             </span>
           </div>
         </div>
@@ -319,18 +456,18 @@ export function ChatArea({
             <button
               type="button"
               onClick={onExitExplore}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap dark:border-slate-800 dark:bg-[#0F172A] dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3.5 text-xs font-medium whitespace-nowrap text-zinc-700 transition-colors hover:bg-zinc-50 dark:border-zinc-800 dark:bg-[#171B1E] dark:text-zinc-200 dark:hover:bg-zinc-800"
             >
-              <ArrowLeft className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              <ArrowLeft className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               <span>Back to Chat</span>
             </button>
           ) : (
             <button
               type="button"
               onClick={onNewChat}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 transition-colors hover:border-blue-400 hover:text-blue-600 whitespace-nowrap dark:border-slate-800 dark:bg-[#0F172A] dark:text-slate-200 dark:hover:border-blue-500/60 dark:hover:text-blue-300"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3.5 text-xs font-medium whitespace-nowrap text-zinc-700 transition-colors hover:border-emerald-400 hover:text-emerald-600 dark:border-zinc-800 dark:bg-[#171B1E] dark:text-zinc-200 dark:hover:border-emerald-500/60 dark:hover:text-emerald-400"
             >
-              <Plus className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              <Plus className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               <span>New Chat</span>
             </button>
           )}
@@ -339,7 +476,7 @@ export function ChatArea({
             type="button"
             onClick={onOpenSettings}
             aria-label="Open settings"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800/80 dark:hover:text-white"
           >
             <Settings className="h-5 w-5" />
           </button>
@@ -355,11 +492,11 @@ export function ChatArea({
         {activeView === 'explore' ? (
           <div className="mx-auto w-full max-w-4xl py-2 sm:py-4">
             <div className="max-w-2xl">
-              <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
-                Explore what Embrix AI can do
+              <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-900 dark:text-white sm:text-3xl">
+                Explore what PakMind.Ai can do
               </h1>
-              <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
-                Tap any prompt to start a real conversation powered by Google Gemini.
+              <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">
+                Tap any card to start a real conversation powered by Google Gemini.
               </p>
             </div>
 
@@ -371,10 +508,10 @@ export function ChatArea({
                     key={category}
                     type="button"
                     onClick={() => setExploreCategory(category)}
-                    className={`min-h-[38px] rounded-xl px-3.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`min-h-[38px] rounded-xl px-3.5 text-xs font-medium whitespace-nowrap transition-colors ${
                       active
-                        ? 'bg-blue-600 text-white'
-                        : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-blue-400 hover:text-slate-900 dark:border-slate-800 dark:bg-[#0A101E] dark:text-slate-300 dark:hover:border-blue-500/60 dark:hover:text-white'
+                        ? 'bg-emerald-600 text-white'
+                        : 'border border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-emerald-400 hover:text-zinc-900 dark:border-zinc-800 dark:bg-[#111416] dark:text-zinc-300 dark:hover:border-emerald-500/60 dark:hover:text-white'
                     }`}
                   >
                     {category}
@@ -389,31 +526,38 @@ export function ChatArea({
                   key={item.id}
                   type="button"
                   onClick={() => {
-                    if (item.action === 'pdf') {
+                    if (item.action === 'upload') {
                       onExitExplore();
                       fileInputRef.current?.click();
+                    } else if (item.action === 'image') {
+                      activateImageMode();
                     } else {
                       void onSendMessage(item.prompt);
                     }
                   }}
-                  className="group flex min-h-[104px] flex-col items-start justify-between rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-left transition-colors hover:border-blue-400 hover:bg-white dark:border-slate-800/90 dark:bg-[#0A101E] dark:hover:border-blue-500/70 dark:hover:bg-[#0F172A]"
+                  className="group flex min-h-[104px] flex-col items-start justify-between rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4 text-left transition-colors hover:border-emerald-400 hover:bg-white dark:border-zinc-800/90 dark:bg-[#111416] dark:hover:border-emerald-500/70 dark:hover:bg-[#171B1E]"
                 >
                   <div>
-                    <div className="text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                    <div className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
                       {item.category}
                     </div>
-                    <h2 className="mt-1 font-display text-[15px] font-semibold text-slate-900 dark:text-white">
+                    <h2 className="mt-1 font-display text-[15px] font-semibold text-zinc-900 dark:text-white">
                       {item.title}
                     </h2>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                    <p className="mt-1 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
                       {item.summary}
                     </p>
                   </div>
-                  <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-slate-500 transition-colors group-hover:text-blue-600 dark:text-slate-400 dark:group-hover:text-blue-400">
-                    {item.action === 'pdf' ? (
+                  <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-zinc-500 transition-colors group-hover:text-emerald-600 dark:text-zinc-400 dark:group-hover:text-emerald-400">
+                    {item.action === 'upload' ? (
                       <>
                         <Paperclip className="h-3.5 w-3.5" />
-                        <span>Upload PDF</span>
+                        <span>Upload File</span>
+                      </>
+                    ) : item.action === 'image' ? (
+                      <>
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        <span>Create Image</span>
                       </>
                     ) : (
                       <>
@@ -428,45 +572,44 @@ export function ChatArea({
           </div>
         ) : messages.length === 0 ? (
           <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center px-2 py-8 text-center">
-            {/* Subtle Electric Blue Ambient Halo behind Logo Only */}
             <div className="relative flex items-center justify-center">
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute h-24 w-24 rounded-full bg-blue-600/18 blur-2xl dark:bg-blue-500/25"
+                className="pointer-events-none absolute h-24 w-24 rounded-full bg-emerald-500/18 blur-2xl dark:bg-emerald-500/22"
               />
               <div className="relative">
-                <EmbrixLogo size={48} />
+                <PakMindLogo size={52} />
               </div>
             </div>
 
-            <h1 className="mt-6 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-4xl [text-wrap:balance]">
-              What can I help you with?
+            <h1 className="mt-6 font-display text-2xl font-bold tracking-tight text-zinc-900 dark:text-white sm:text-3xl [text-wrap:balance]">
+              Hello! 👋 How can I help you today?
             </h1>
-            <p className="mt-2.5 text-sm text-slate-500 dark:text-slate-400 sm:text-[15px]">
-              Your AI. Your Ideas. Ask anything, write, build websites, or analyze PDFs.
+            <p className="mt-2.5 max-w-md text-sm text-zinc-500 dark:text-zinc-400">
+              PakMind.Ai is ready to chat in English, Urdu, or Roman Urdu, analyze images and PDFs up to 25 MB, or generate visuals.
             </p>
 
-            {/* 4 Clean Quick-Action Buttons */}
+            {/* 4 Functional Feature Cards */}
             <div className="mt-8 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3">
-              {QUICK_ACTIONS.map((action) => {
-                const Icon = action.icon;
+              {featureCards.map((card) => {
+                const Icon = card.icon;
                 return (
                   <button
-                    key={action.label}
+                    key={card.id}
                     type="button"
                     disabled={isLoading}
-                    onClick={() => void onSendMessage(action.prompt)}
-                    className="group flex min-h-[60px] items-center gap-3.5 rounded-2xl border border-slate-200 bg-slate-50/80 px-4 py-3 text-left transition-colors hover:border-blue-400 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 dark:border-slate-800 dark:bg-[#0A101E] dark:hover:border-blue-500/70 dark:hover:bg-[#0F172A]"
+                    onClick={card.onClick}
+                    className="group flex min-h-[68px] items-center gap-3.5 rounded-2xl border border-zinc-200 bg-zinc-50/80 px-4 py-3.5 text-left transition-colors hover:border-emerald-400 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-50 dark:border-zinc-800 dark:bg-[#111416] dark:hover:border-emerald-500/70 dark:hover:bg-[#171B1E]"
                   >
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600/10 text-blue-600 transition-colors group-hover:bg-blue-600 group-hover:text-white dark:bg-blue-500/15 dark:text-blue-400 dark:group-hover:bg-blue-600 dark:group-hover:text-white">
-                      <Icon className="h-4.5 w-4.5" />
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600/10 text-emerald-600 transition-colors group-hover:bg-emerald-600 group-hover:text-white dark:bg-emerald-500/15 dark:text-emerald-400 dark:group-hover:bg-emerald-600 dark:group-hover:text-white">
+                      <Icon className="h-5 w-5" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
-                        {action.label}
+                      <span className="block truncate text-sm font-semibold text-zinc-900 dark:text-white">
+                        {card.label}
                       </span>
-                      <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
-                        {action.description}
+                      <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">
+                        {card.description}
                       </span>
                     </span>
                   </button>
@@ -486,18 +629,18 @@ export function ChatArea({
                 {msg.role === 'user' ? (
                   <div className="flex max-w-[88%] flex-col items-end sm:max-w-[76%]">
                     {editingMsgId === msg.id ? (
-                      <div className="w-full min-w-[240px] rounded-2xl border border-blue-500 bg-white p-3.5 shadow-sm dark:bg-[#0F172A]">
+                      <div className="w-full min-w-[240px] rounded-2xl border border-emerald-500 bg-white p-3.5 shadow-sm dark:bg-[#171B1E]">
                         <textarea
                           rows={3}
                           value={editDraft}
                           onChange={(e) => setEditDraft(e.target.value)}
-                          className="w-full resize-none rounded-xl bg-transparent text-sm text-slate-900 focus:outline-none dark:text-slate-100"
+                          className="w-full resize-none rounded-xl bg-transparent text-sm text-zinc-900 focus:outline-none dark:text-zinc-100"
                         />
                         <div className="mt-2.5 flex justify-end gap-2">
                           <button
                             type="button"
                             onClick={() => setEditingMsgId(null)}
-                            className="min-h-[36px] rounded-xl border border-slate-200 px-3.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                            className="min-h-[36px] rounded-xl border border-zinc-200 px-3.5 text-xs font-medium text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                           >
                             Cancel
                           </button>
@@ -510,7 +653,7 @@ export function ChatArea({
                                 await onEditUserMessage(msg.id, next);
                               }
                             }}
-                            className="min-h-[36px] rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-500"
+                            className="min-h-[36px] rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-500"
                           >
                             Save & Send
                           </button>
@@ -518,11 +661,36 @@ export function ChatArea({
                       </div>
                     ) : (
                       <div className="group flex flex-col items-end">
-                        <div className="rounded-3xl rounded-br-lg bg-blue-600 px-4.5 py-3 text-[15px] leading-relaxed text-white shadow-xs">
+                        <div className="rounded-3xl rounded-br-lg bg-emerald-600 px-4.5 py-3 text-[15px] leading-relaxed text-white shadow-xs">
                           {msg.attachment && (
-                            <div className="mb-2 flex items-center gap-1.5 rounded-xl bg-blue-700/80 px-3 py-1.5 text-xs text-blue-50">
-                              <FileText className="h-3.5 w-3.5 shrink-0" />
-                              <span className="truncate">{msg.attachment.filename}</span>
+                            <div className="mb-2.5">
+                              {msg.attachment.kind === 'image' && msg.attachment.previewDataUrl ? (
+                                <div className="overflow-hidden rounded-xl border border-emerald-400/30 bg-black/20">
+                                  <img
+                                    src={msg.attachment.previewDataUrl}
+                                    alt={msg.attachment.filename}
+                                    className="max-h-56 w-auto object-contain"
+                                  />
+                                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] text-emerald-50/90">
+                                    <span className="truncate">{msg.attachment.filename}</span>
+                                    <span className="shrink-0 tabular-nums">
+                                      {formatBytes(msg.attachment.fileSizeBytes)}
+                                    </span>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-2 rounded-xl bg-emerald-700/80 px-3 py-1.5 text-xs text-emerald-50">
+                                  {msg.attachment.kind === 'image' ? (
+                                    <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+                                  ) : (
+                                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                                  )}
+                                  <span className="truncate">{msg.attachment.filename}</span>
+                                  <span className="shrink-0 opacity-80 tabular-nums">
+                                    {formatBytes(msg.attachment.fileSizeBytes)}
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           )}
                           <p className="whitespace-pre-wrap break-words">{msg.content}</p>
@@ -534,7 +702,7 @@ export function ChatArea({
                             setEditingMsgId(msg.id);
                             setEditDraft(msg.content);
                           }}
-                          className="mt-1 inline-flex min-h-[32px] items-center gap-1 rounded-xl px-2.5 text-xs text-slate-400 transition-opacity hover:bg-slate-100 hover:text-slate-700 disabled:pointer-events-none disabled:opacity-40 dark:hover:bg-slate-800 dark:hover:text-slate-200 sm:opacity-0 sm:group-hover:opacity-100"
+                          className="mt-1 inline-flex min-h-[32px] items-center gap-1 rounded-xl px-2.5 text-xs text-zinc-400 transition-opacity hover:bg-zinc-100 hover:text-zinc-700 disabled:pointer-events-none disabled:opacity-40 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 sm:opacity-0 sm:group-hover:opacity-100"
                         >
                           <Pencil className="h-3 w-3" />
                           <span>Edit</span>
@@ -545,7 +713,7 @@ export function ChatArea({
                 ) : (
                   <div className="flex w-full max-w-full items-start gap-3">
                     <div className="mt-0.5 hidden shrink-0 sm:block">
-                      <EmbrixLogo size={26} />
+                      <PakMindLogo size={26} />
                     </div>
                     <div className="min-w-0 flex-1">
                       <FormattedContent text={msg.content} />
@@ -554,14 +722,48 @@ export function ChatArea({
 
                       {msg.thumbnail && <ThumbnailCard thumbnail={msg.thumbnail} />}
 
-                      {msg.image?.imageDataUrl && (
-                        <div className="mt-3 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-[#0A101E]">
-                          <img
-                            src={msg.image.imageDataUrl}
-                            alt={msg.image.prompt}
-                            referrerPolicy="no-referrer"
-                            className="max-h-[440px] w-auto object-contain"
-                          />
+                      {msg.image?.connected && msg.image.imageDataUrl && (
+                        <div className="mt-3 overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-50 dark:border-zinc-800 dark:bg-[#111416]">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-3.5 py-2 text-xs dark:border-zinc-800">
+                            <span className="text-zinc-600 dark:text-zinc-400">
+                              {msg.image.aspectRatio || '1:1'}
+                              {msg.image.model ? ` · ${msg.image.model}` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                downloadDataUrlImage(msg.image!.imageDataUrl!, msg.image!.prompt)
+                              }
+                              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-emerald-500"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              <span>Download Image</span>
+                            </button>
+                          </div>
+                          <div className="flex justify-center bg-zinc-100 p-2 dark:bg-[#0B0D0E]">
+                            <img
+                              src={msg.image.imageDataUrl}
+                              alt={msg.image.prompt}
+                              referrerPolicy="no-referrer"
+                              className="max-h-[460px] w-auto rounded-xl object-contain"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {msg.image && !msg.image.connected && (
+                        <div className="mt-3 flex items-start gap-2.5 rounded-2xl border border-amber-300/70 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-200">
+                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold">
+                              Image generation unavailable
+                              {msg.image.model ? ` (${msg.image.model})` : ''}
+                            </div>
+                            <p className="mt-0.5 opacity-90">
+                              {msg.image.message ||
+                                'A billing-enabled Gemini API key is required to generate real images.'}
+                            </p>
+                          </div>
                         </div>
                       )}
 
@@ -569,10 +771,10 @@ export function ChatArea({
                         <button
                           type="button"
                           onClick={() => handleCopy(msg.id, msg.content)}
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/80 dark:hover:text-slate-100"
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-100"
                         >
                           {copiedId === msg.id ? (
-                            <Check className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                            <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                           ) : (
                             <Copy className="h-3.5 w-3.5" />
                           )}
@@ -583,7 +785,7 @@ export function ChatArea({
                           <button
                             type="button"
                             onClick={() => void onRegenerateLast()}
-                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 text-xs text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800/80 dark:hover:text-slate-100"
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-100"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
                             <span>Regenerate</span>
@@ -597,12 +799,12 @@ export function ChatArea({
             ))}
 
             {isLoading && messages[messages.length - 1]?.role !== 'assistant' && (
-              <div className="flex items-center gap-3 text-sm text-slate-500 dark:text-slate-400">
+              <div className="flex items-center gap-3 text-sm text-zinc-500 dark:text-zinc-400">
                 <div className="hidden shrink-0 sm:block">
-                  <EmbrixLogo size={26} />
+                  <PakMindLogo size={26} />
                 </div>
-                <div className="inline-flex items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-[#0A101E] dark:text-slate-300">
-                  <Loader2 className="h-4 w-4 animate-spin text-blue-600 dark:text-blue-400" />
+                <div className="inline-flex items-center gap-2 rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-2 text-xs font-medium text-zinc-700 dark:border-zinc-800 dark:bg-[#111416] dark:text-zinc-300">
+                  <Loader2 className="h-4 w-4 animate-spin text-emerald-600 dark:text-emerald-400" />
                   <span>Thinking...</span>
                 </div>
               </div>
@@ -630,40 +832,125 @@ export function ChatArea({
         )}
       </div>
 
-      {/* Bottom Message Input Composer (Keyboard-Safe on Android Chrome) */}
-      <div className="shrink-0 bg-white px-3 pt-2 pb-3 dark:bg-[#050811] sm:px-6 sm:pb-4">
+      {/* Bottom Message Input Composer */}
+      <div className="shrink-0 bg-white px-3 pt-2 pb-3 dark:bg-[#0B0D0E] sm:px-6 sm:pb-4">
         <form onSubmit={handleSubmit} className="mx-auto max-w-3xl">
           {attachError && (
-            <p className="mb-2 text-xs text-red-600 dark:text-red-400" role="alert">
-              {attachError}
-            </p>
-          )}
-
-          {attachedPdf && (
-            <div className="mb-2 flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-700 dark:border-slate-800 dark:bg-[#0A101E] dark:text-slate-200">
-              <div className="flex min-w-0 items-center gap-2">
-                <FileText className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
-                <span className="truncate font-medium">{attachedPdf.name}</span>
-                <span className="shrink-0 text-slate-400 dark:text-slate-500 tabular-nums">
-                  {Math.max(1, Math.round(attachedPdf.size / 1024))} KB
-                </span>
-              </div>
+            <div
+              className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-950/40 dark:text-red-300"
+              role="alert"
+            >
+              <span>{attachError}</span>
               <button
                 type="button"
-                onClick={() => setAttachedPdf(null)}
-                aria-label="Remove attached PDF"
-                className="ml-2 rounded-lg p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                onClick={() => setAttachError(null)}
+                aria-label="Dismiss error"
+                className="rounded-lg p-0.5 hover:bg-red-100 dark:hover:bg-red-900/40"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
           )}
 
-          <div className="flex items-end gap-2 rounded-3xl border border-slate-300 bg-slate-50 p-2 transition-colors focus-within:border-blue-500 focus-within:bg-white dark:border-slate-800 dark:bg-[#0F172A] dark:focus-within:border-blue-500/80 dark:focus-within:bg-[#111B30]">
+          {/* Image Generation Mode Bar */}
+          {imageMode && (
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/8 px-3.5 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  <span>Image Generation</span>
+                </span>
+                <div className="flex items-center gap-1">
+                  {ASPECT_RATIOS.map((ratio) => (
+                    <button
+                      key={ratio}
+                      type="button"
+                      onClick={() => setAspectRatio(ratio)}
+                      className={`rounded-lg px-2 py-0.5 text-[11px] font-medium tabular-nums transition-colors ${
+                        aspectRatio === ratio
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-zinc-200/70 text-zinc-700 hover:bg-zinc-300/70 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700'
+                      }`}
+                    >
+                      {ratio}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImageMode(false)}
+                aria-label="Exit image generation mode"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Cancel</span>
+              </button>
+            </div>
+          )}
+
+          {/* Attachment Preview (Image Thumbnail or PDF File Card) */}
+          {attachedFile && attachedKind === 'image' && previewUrl && (
+            <div className="mb-2 flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-zinc-50 p-2 text-xs text-zinc-700 dark:border-zinc-800 dark:bg-[#111416] dark:text-zinc-200">
+              <div className="flex min-w-0 items-center gap-3">
+                <img
+                  src={previewUrl}
+                  alt={attachedFile.name}
+                  className="h-14 w-14 shrink-0 rounded-xl border border-zinc-200 object-cover dark:border-zinc-700"
+                />
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-zinc-900 dark:text-white">
+                    {attachedFile.name}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
+                    Image · {formatBytes(attachedFile.size)}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={clearAttachment}
+                aria-label="Remove attached image"
+                className="mr-1 rounded-xl p-2 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {attachedFile && attachedKind === 'pdf' && (
+            <div className="mb-2 flex items-center justify-between rounded-2xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-700 dark:border-zinc-800 dark:bg-[#111416] dark:text-zinc-200">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <FileText className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span className="truncate font-medium text-zinc-900 dark:text-white">
+                  {attachedFile.name}
+                </span>
+                <span className="shrink-0 text-zinc-500 tabular-nums dark:text-zinc-400">
+                  {formatBytes(attachedFile.size)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={clearAttachment}
+                aria-label="Remove attached PDF"
+                className="ml-2 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          <div
+            className={`flex items-end gap-2 rounded-3xl border bg-zinc-50 p-2 transition-colors dark:bg-[#171B1E] ${
+              imageMode
+                ? 'border-emerald-500/70 focus-within:border-emerald-500'
+                : 'border-zinc-300 focus-within:border-emerald-500 focus-within:bg-white dark:border-zinc-800 dark:focus-within:border-emerald-500/80 dark:focus-within:bg-[#1A1F22]'
+            }`}
+          >
             <input
               ref={fileInputRef}
               type="file"
-              accept="application/pdf,.pdf"
+              accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
               className="hidden"
               onChange={(e) => {
                 handleFileChange(e.target.files?.[0] || null);
@@ -673,15 +960,15 @@ export function ChatArea({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              aria-label="Attach PDF file"
-              title="Attach PDF"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-slate-500 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              aria-label="Attach PDF or image file"
+              title="Attach image or PDF (up to 25 MB)"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-zinc-500 transition-colors hover:bg-zinc-200/80 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
             >
               <Paperclip className="h-5 w-5" />
             </button>
 
             <label htmlFor="chat-composer" className="sr-only">
-              Message Embrix AI
+              {imageMode ? 'Describe the image to generate' : 'Message PakMind.Ai'}
             </label>
             <textarea
               id="chat-composer"
@@ -695,8 +982,12 @@ export function ChatArea({
                   void submitCurrent();
                 }
               }}
-              placeholder="Message Embrix AI..."
-              className="max-h-40 min-h-[44px] flex-1 resize-none border-0 bg-transparent py-2.5 text-[15px] leading-snug text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
+              placeholder={
+                imageMode
+                  ? 'Describe the image you want to generate...'
+                  : 'Message PakMind.Ai...'
+              }
+              className="max-h-40 min-h-[44px] flex-1 resize-none border-0 bg-transparent py-2.5 text-[15px] leading-snug text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
             />
 
             {isLoading ? (
@@ -705,18 +996,18 @@ export function ChatArea({
                 onClick={onStopGenerating}
                 aria-label="Stop generating response"
                 title="Stop generating"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-slate-200 text-slate-900 transition-colors hover:bg-slate-300 dark:bg-slate-700 dark:text-white dark:hover:bg-slate-600"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-zinc-200 text-zinc-900 transition-colors hover:bg-zinc-300 dark:bg-zinc-700 dark:text-white dark:hover:bg-zinc-600"
               >
                 <Square className="h-4 w-4 fill-current" />
               </button>
             ) : (
               <button
                 type="submit"
-                disabled={!input.trim() && !attachedPdf}
-                aria-label="Send message"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-blue-600 text-white transition-colors hover:bg-blue-500 active:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
+                disabled={!canSend}
+                aria-label={imageMode ? 'Generate image' : 'Send message'}
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-600 text-white transition-colors hover:bg-emerald-500 active:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-zinc-300 dark:disabled:bg-zinc-800 dark:disabled:text-zinc-500"
               >
-                <ArrowUp className="h-5 w-5" />
+                {imageMode ? <ImageIcon className="h-5 w-5" /> : <ArrowUp className="h-5 w-5" />}
               </button>
             )}
           </div>

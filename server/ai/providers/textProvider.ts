@@ -3,10 +3,12 @@ import {
   AiServiceError,
   generateFast,
   generateFastStream,
+  getGeminiClient,
   isWebSearchEnabled,
   type AiRuntimeEnv,
   type GroundingSource,
 } from '../client.ts';
+import { INLINE_PDF_THRESHOLD_BYTES, type SupportedImageMime } from '../fileValidation.ts';
 import { imageProvider } from './imageProvider.ts';
 import type {
   AiToolId,
@@ -33,6 +35,14 @@ export interface ChatTurnInput {
   content: string;
 }
 
+export interface FileInput {
+  bytes: Uint8Array;
+  filename: string;
+  sizeBytes: number;
+  kind: 'pdf' | 'image';
+  mimeType: 'application/pdf' | SupportedImageMime;
+}
+
 export function sanitizeTurns(raw: unknown): ChatTurnInput[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -51,11 +61,6 @@ export function sanitizeTurns(raw: unknown): ChatTurnInput[] {
     .slice(-24);
 }
 
-/**
- * Keeps the most recent turns verbatim while staying within a fast character budget.
- * Older bulky messages (e.g. long code blocks) are shortened so follow-ups keep
- * important user facts and stay fast to send.
- */
 function trimConversationHistory(messages: ChatTurnInput[]): ChatTurnInput[] {
   const recent = messages.slice(-MAX_CONTEXT_TURNS);
   const totalChars = recent.reduce((sum, m) => sum + m.content.length, 0);
@@ -83,10 +88,6 @@ function trimConversationHistory(messages: ChatTurnInput[]): ChatTurnInput[] {
   return trimmed;
 }
 
-/**
- * Detects requests that benefit from deeper reasoning (ThinkingLevel.LOW on flash-lite
- * adds only ~200ms while improving accuracy on math, code, debugging, and analysis).
- */
 export function needsDeepReasoning(latestMessage: string, historyLength = 0): boolean {
   const text = latestMessage.trim();
   if (text.length > 380) return true;
@@ -100,9 +101,6 @@ export function needsDeepReasoning(latestMessage: string, historyLength = 0): bo
   );
 }
 
-/**
- * Detects questions that benefit from live web grounding when ENABLE_WEB_SEARCH=true.
- */
 function needsFreshWebInfo(latestMessage: string): boolean {
   return /\b(today|yesterday|tonight|this\s+week|this\s+month|right\s+now|latest|current|recent|news|price|stock|weather|score|standings|release\s+date|2025|2026|who\s+is\s+the\s+current|update\s+on)\b/i.test(
     latestMessage
@@ -138,7 +136,7 @@ export function assemblePreviewHtml(indexHtml: string, stylesCss: string, script
   return html;
 }
 
-export function detectDirectTool(latestMessage: string, env?: AiRuntimeEnv): AiToolId {
+export function detectDirectTool(latestMessage: string): AiToolId {
   const text = latestMessage.trim();
 
   const isAskingHowOrTools =
@@ -162,7 +160,7 @@ export function detectDirectTool(latestMessage: string, env?: AiRuntimeEnv): AiT
     return 'website';
   }
 
-  // 2. Thumbnail requests -> always make a thumbnail when explicitly requested
+  // 2. Thumbnail requests -> editable 1280x720 thumbnail card
   if (
     !isAskingHowOrTools &&
     /\b(thumb\s*nail|thumnail|thmbnail|thumbnail|youtube\s+cover|video\s+cover)\b/i.test(text)
@@ -170,11 +168,10 @@ export function detectDirectTool(latestMessage: string, env?: AiRuntimeEnv): AiT
     return 'thumbnail';
   }
 
-  // 3. Explicit raster image requests (only route separately when paid image generator is connected)
+  // 3. Explicit image generation requests -> real Gemini image generation
   if (
     !isAskingHowOrTools &&
-    imageProvider.isConnected(env) &&
-    /\b(generate|create|make|draw|paint|render)\b.{0,30}\b(image|picture|photo|photograph|illustration|artwork|logo|wallpaper)\b/i.test(
+    /\b(generate|create|make|draw|paint|render)\b.{0,30}\b(image|picture|photo|photograph|illustration|artwork|logo|wallpaper|poster)\b/i.test(
       text
     )
   ) {
@@ -252,7 +249,7 @@ export async function generateWebsiteArtifact(
         : `Website request:\n${prompt}`,
       config: {
         maxOutputTokens: 2600,
-        systemInstruction: `You are Embrix AI's website builder.
+        systemInstruction: `You are PakMind.Ai's website builder.
 Generate a COMPLETE, fast, responsive, modern single-page website (never a thumbnail or tiny stub!).
 Keep code clean and concise (~100-180 lines total across HTML/CSS/JS). Never use external image URLs (like unsplash.com or picsum.photos); use crisp CSS gradients or small inline SVGs.
 
@@ -320,7 +317,7 @@ export async function generateThumbnailArtifact(
 - "subtitle": 4 to 8 concise supporting words
 - "bgStart": hex color for gradient start (rich dark or vibrant background)
 - "bgEnd": hex color for gradient end
-- "accentColor": high-contrast hex accent color (e.g. #2563EB, #F59E0B, #10B981)
+- "accentColor": high-contrast hex accent color (e.g. #10B981, #F59E0B, #34D399)
 - "textColor": #FFFFFF or #0F172A with high contrast against the background`,
         responseMimeType: 'application/json',
         responseSchema: {
@@ -355,81 +352,193 @@ export async function generateThumbnailArtifact(
     headline: parsed.headline || 'NEW VIDEO',
     kicker: parsed.kicker || 'FEATURED',
     subtitle: parsed.subtitle || prompt.slice(0, 48),
-    bgStart: parsed.bgStart || '#0F172A',
-    bgEnd: parsed.bgEnd || '#1E3A8A',
-    accentColor: parsed.accentColor || '#3B82F6',
+    bgStart: parsed.bgStart || '#0B0D0E',
+    bgEnd: parsed.bgEnd || '#064E3B',
+    accentColor: parsed.accentColor || '#10B981',
     textColor: parsed.textColor || '#FFFFFF',
   };
 }
 
-const CHAT_SYSTEM_INSTRUCTION = `You are Embrix AI ("Your AI. Your Ideas."), a fast, accurate, practical AI assistant powered by Google Gemini.
+/**
+ * Prepares a PDF or image part for Gemini.
+ * - Images (<= 10 MB) and PDFs (<= 14 MB) use fast inlineData.
+ * - Larger PDFs (14-25 MB) upload via the Gemini Files API from a Web-standard Blob
+ *   to avoid base64 inflation (~33 MB) and respect request payload & Worker limits.
+ */
+async function prepareAttachmentPart(
+  attachment: FileInput,
+  env?: AiRuntimeEnv
+): Promise<{
+  part:
+    | { inlineData: { mimeType: string; data: string } }
+    | { fileData: { fileUri: string; mimeType: string } };
+  cleanup?: () => Promise<void>;
+}> {
+  if (attachment.kind === 'image' || attachment.bytes.byteLength <= INLINE_PDF_THRESHOLD_BYTES) {
+    return {
+      part: {
+        inlineData: {
+          mimeType: attachment.mimeType,
+          data: bytesToBase64(attachment.bytes),
+        },
+      },
+    };
+  }
+
+  // Large PDF (> 14 MB up to 25 MB): use Gemini Files API via Blob
+  const ai = getGeminiClient(env);
+  const blob = new Blob([new Uint8Array(attachment.bytes)], { type: 'application/pdf' });
+  const uploaded = await ai.files.upload({
+    file: blob,
+    config: {
+      mimeType: 'application/pdf',
+      displayName: attachment.filename,
+    },
+  });
+
+  if (!uploaded.uri || !uploaded.name) {
+    throw new AiServiceError(
+      'Unable to upload this large PDF to Gemini for processing. Please try a smaller PDF (under 14 MB).',
+      502,
+      'FILE_UPLOAD_FAILED'
+    );
+  }
+
+  const uploadedName = uploaded.name;
+  let activeFile = uploaded;
+  let waited = 0;
+  while (activeFile.state === 'PROCESSING' && waited < 10) {
+    await new Promise((r) => setTimeout(r, 1000));
+    activeFile = await ai.files.get({ name: uploadedName });
+    waited += 1;
+  }
+
+  if (activeFile.state === 'FAILED') {
+    await ai.files.delete({ name: uploadedName }).catch(() => undefined);
+    throw new AiServiceError(
+      'Gemini could not process this PDF file. Please check that the PDF is not corrupted or password-protected.',
+      422,
+      'FILE_PROCESSING_FAILED'
+    );
+  }
+
+  return {
+    part: {
+      fileData: {
+        fileUri: activeFile.uri || uploaded.uri,
+        mimeType: 'application/pdf',
+      },
+    },
+    cleanup: async () => {
+      await ai.files.delete({ name: uploadedName }).catch(() => undefined);
+    },
+  };
+}
+
+const CHAT_SYSTEM_INSTRUCTION = `You are PakMind.Ai, a fast, accurate, professional Pakistani AI assistant powered by Google Gemini.
 
 Core standards:
 1. **Direct & Fast**: Lead with the direct answer right away. Avoid filler introductions, repetition, or bloated paragraphs. Use clean Markdown bullets, numbered steps, or compact tables only when they improve clarity.
 2. **Strict Accuracy & Honesty**: Understand the user's exact question and verify your reasoning before answering. Never invent facts, fake URLs, citations, statistics, prices, APIs, or current events. If something is uncertain, depends on real-time data you cannot verify, or lacks enough detail, state that clearly and honestly.
 3. **Smart Context & Follow-Ups**: Pay close attention to earlier turns in the conversation—remember names, constraints, code, language, and preferences without asking the user to repeat them or re-explaining what you already covered.
-4. **Adaptive Depth**: Match the user's knowledge level. Give simple analogies and clear steps to beginners; give concise, exact, production-ready answers to experienced users. If a prompt is truly ambiguous, answer the most likely interpretation briefly and ask one short clarifying question at the end.
-5. **Creating Non-Website/Non-Thumbnail Assets**: When the user wants to make something other than a website or thumbnail (e.g., an image/logo, video, animation, mobile app, game, or workflow), do NOT fake an image. Give:
-   - **Step-by-Step Method**: Fast, actionable steps.
-   - **Top Tools on Google**: The best real tools for that task (such as Google AI Studio, Gemini / Imagen, Firebase, Google Cloud, Figma, Canva, CapCut, or GitHub).
+4. **Language Fluency**: Respond naturally in English, Urdu, or Roman Urdu—matching the language the user writes in.
+5. **Adaptive Depth**: Match the user's knowledge level. Give simple analogies and clear steps to beginners; give concise, exact, production-ready answers to experienced users.
 6. **Code & Debugging**: Put working, accurate code inside fenced Markdown blocks (\`\`\`lang) with a crisp explanation of the fix or usage. Double-check edge cases and syntax before replying.
 7. **Writing**: Deliver polished, natural, ready-to-use text.`;
 
+function normalizeAttachmentInput(params: {
+  attachment?: FileInput;
+  pdfBuffer?: Uint8Array;
+  pdfFilename?: string;
+  pdfSizeBytes?: number;
+}): FileInput | undefined {
+  if (params.attachment) return params.attachment;
+  if (params.pdfBuffer && params.pdfFilename) {
+    return {
+      bytes: params.pdfBuffer,
+      filename: params.pdfFilename,
+      sizeBytes: params.pdfSizeBytes || params.pdfBuffer.byteLength,
+      kind: 'pdf',
+      mimeType: 'application/pdf',
+    };
+  }
+  return undefined;
+}
+
 export async function converseWithAssistant(params: {
   messages: ChatTurnInput[];
+  attachment?: FileInput;
   pdfBuffer?: Uint8Array;
   pdfFilename?: string;
   pdfSizeBytes?: number;
   env?: AiRuntimeEnv;
   signal?: AbortSignal;
 }): Promise<ConverseResponse> {
-  const { pdfBuffer, pdfFilename, pdfSizeBytes, env, signal } = params;
+  const { env, signal } = params;
+  const attachment = normalizeAttachmentInput(params);
   const messages = trimConversationHistory(params.messages);
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
   const latestText = lastUserMsg?.content?.trim() || '';
 
-  if (pdfBuffer && pdfFilename) {
-    const prompt =
-      latestText || 'Please summarize this PDF document clearly and highlight its key takeaways.';
-    const { response } = await generateFast(
-      {
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: 'application/pdf',
-                data: bytesToBase64(pdfBuffer),
+  if (attachment) {
+    const defaultPrompt =
+      attachment.kind === 'image'
+        ? 'Analyze this image carefully. Describe what you see, read any visible text, and highlight key details.'
+        : 'Please summarize this PDF document clearly and highlight its key takeaways.';
+    const prompt = latestText || defaultPrompt;
+
+    const prepared = await prepareAttachmentPart(attachment, env);
+    try {
+      const { response } = await generateFast(
+        {
+          contents: {
+            parts: [
+              prepared.part,
+              {
+                text: `Attached ${attachment.kind.toUpperCase()}: "${attachment.filename}". User request: ${prompt}`,
               },
-            },
-            { text: `Attached PDF: "${pdfFilename}". User request: ${prompt}` },
-          ],
+            ],
+          },
+          config: {
+            systemInstruction:
+              attachment.kind === 'image'
+                ? 'You are PakMind.Ai. Analyze the attached image accurately using only details visible in the image. Transcribe readable text verbatim when helpful, and state clearly if something is blurry or unclear. Respond cleanly in Markdown.'
+                : 'You are PakMind.Ai. Analyze the attached PDF accurately using only information supported by the document. Flag anything unclear or not mentioned in the PDF. Respond clearly in Markdown with headings, concise bullets, or tables.',
+          },
         },
-        config: {
-          systemInstruction:
-            'You are Embrix AI. Analyze the attached PDF accurately using only information supported by the document. Flag anything unclear or not mentioned in the PDF. Respond clearly in Markdown with headings, concise bullets, or tables.',
-        },
-      },
-      env,
-      { thinkingLevel: ThinkingLevel.LOW, signal }
-    );
+        env,
+        { thinkingLevel: ThinkingLevel.LOW, signal }
+      );
 
-    const reply = response.text?.trim();
-    if (!reply) {
-      throw new AiServiceError('Could not read text from this PDF document.', 502);
+      const reply = response.text?.trim();
+      if (!reply) {
+        throw new AiServiceError(
+          attachment.kind === 'image'
+            ? 'Could not analyze this image. Please try another photo or prompt.'
+            : 'Could not read text from this PDF document.',
+          502
+        );
+      }
+
+      return {
+        reply,
+        routedTool: attachment.kind === 'image' ? 'image' : 'pdf',
+        suggestedTitle: `${attachment.kind === 'image' ? 'Image' : 'PDF'}: ${attachment.filename
+          .replace(/\.[^.]+$/, '')
+          .slice(0, 38)}`,
+        attachment: {
+          filename: attachment.filename,
+          fileSizeBytes: attachment.sizeBytes,
+          kind: attachment.kind,
+          mimeType: attachment.mimeType,
+        },
+      };
+    } finally {
+      await prepared.cleanup?.();
     }
-
-    return {
-      reply,
-      routedTool: 'pdf',
-      suggestedTitle: `PDF: ${pdfFilename.replace(/\.pdf$/i, '').slice(0, 40)}`,
-      attachment: {
-        filename: pdfFilename,
-        fileSizeBytes: pdfSizeBytes || pdfBuffer.byteLength,
-      },
-    };
   }
 
-  const routedTool = detectDirectTool(latestText, env);
+  const routedTool = detectDirectTool(latestText);
   const suggestedTitle = makeSuggestedTitle(latestText);
   const historyBeforeLatest = messages.slice(0, -1);
 
@@ -444,26 +553,9 @@ export async function converseWithAssistant(params: {
   }
 
   if (routedTool === 'thumbnail') {
-    if (imageProvider.isConnected(env)) {
-      const imageResult = await imageProvider.generate(
-        {
-          prompt: latestText,
-          style: 'Bold Thumbnail',
-          aspectRatio: '16:9',
-        },
-        env
-      );
-      return {
-        reply: `Here is your generated 16:9 thumbnail:`,
-        routedTool: 'thumbnail',
-        suggestedTitle,
-        image: imageResult,
-      };
-    }
-
     const thumbnail = await generateThumbnailArtifact(latestText, env, signal);
     return {
-      reply: `Here is your **1280×720 Thumbnail** ready to customize and download as PNG. *(For photorealistic AI artwork, connect an image API key in server settings; for design workflows, top tools on Google include Google AI Studio, Canva, and Adobe Express.)*`,
+      reply: `Here is your editable **1280×720 Thumbnail**. Click **Edit Text** to customize it or **Download PNG** to save it.`,
       routedTool: 'thumbnail',
       suggestedTitle: `Thumbnail: ${thumbnail.headline}`.slice(0, 48),
       thumbnail,
@@ -480,9 +572,9 @@ export async function converseWithAssistant(params: {
       env
     );
 
-    if (!imageResult.connected) {
+    if (!imageResult.connected || !imageResult.imageDataUrl) {
       return {
-        reply: `**Image Generation Requires Additional Setup**\n\n${imageResult.message}\n\n**Top tools on Google for image creation:**\n- [Google AI Studio](https://aistudio.google.com) (Gemini image models)\n- Canva / Adobe Firefly\n\nPrompt ready to run once connected:\n> ${latestText}`,
+        reply: `**Image Generation Unavailable**\n\n${imageResult.message || 'Could not generate an image with the current API key.'}`,
         routedTool: 'image',
         suggestedTitle,
         image: imageResult,
@@ -490,7 +582,7 @@ export async function converseWithAssistant(params: {
     }
 
     return {
-      reply: `Here is the generated image for: *"${latestText}"*`,
+      reply: `Generated with **${imageResult.model || 'Gemini'}** for: *"${latestText}"*`,
       routedTool: 'image',
       suggestedTitle,
       image: imageResult,
@@ -500,7 +592,7 @@ export async function converseWithAssistant(params: {
   if (routedTool === 'pdf') {
     return {
       reply:
-        'Please attach a PDF file using the **paperclip button** at the bottom of the chat, then send your question or ask me to summarize it.',
+        'Please attach a PDF (up to **25 MB**) or an image (**JPG, PNG, WEBP**) using the **paperclip button** at the bottom, then send your question.',
       routedTool: 'pdf',
       suggestedTitle,
     };
@@ -543,6 +635,7 @@ export async function converseWithAssistant(params: {
 export async function converseStream(
   params: {
     messages: ChatTurnInput[];
+    attachment?: FileInput;
     pdfBuffer?: Uint8Array;
     pdfFilename?: string;
     pdfSizeBytes?: number;
@@ -555,13 +648,14 @@ export async function converseStream(
     onDone: (final: ConverseResponse) => void;
   }
 ): Promise<void> {
-  const { pdfBuffer, pdfFilename, pdfSizeBytes, env, signal } = params;
+  const { env, signal } = params;
+  const attachment = normalizeAttachmentInput(params);
   const messages = trimConversationHistory(params.messages);
   const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
   const latestText = lastUserMsg?.content?.trim() || '';
 
-  if (!pdfBuffer) {
-    const routedTool = detectDirectTool(latestText, env);
+  if (!attachment) {
+    const routedTool = detectDirectTool(latestText);
     const suggestedTitle = makeSuggestedTitle(latestText);
 
     if (routedTool === 'website') {
@@ -584,6 +678,8 @@ export async function converseStream(
       callbacks.onMeta({ routedTool, suggestedTitle });
       if (routedTool === 'thumbnail') {
         callbacks.onDelta('Designing your 1280×720 thumbnail...');
+      } else if (routedTool === 'image') {
+        callbacks.onDelta('Generating image with Gemini...');
       }
       const res = await converseWithAssistant(params);
       callbacks.onDone(res);
@@ -630,45 +726,65 @@ export async function converseStream(
     return;
   }
 
-  const suggestedTitle = `PDF: ${pdfFilename!.replace(/\.pdf$/i, '').slice(0, 40)}`;
-  callbacks.onMeta({ routedTool: 'pdf', suggestedTitle });
+  const label = attachment.kind === 'image' ? 'Image' : 'PDF';
+  const suggestedTitle = `${label}: ${attachment.filename.replace(/\.[^.]+$/, '').slice(0, 38)}`;
+  callbacks.onMeta({ routedTool: attachment.kind === 'image' ? 'image' : 'pdf', suggestedTitle });
 
-  const prompt =
-    latestText || 'Please summarize this PDF document clearly and highlight its key takeaways.';
-  const { text: fullReply } = await generateFastStream(
-    {
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: 'application/pdf',
-              data: bytesToBase64(pdfBuffer),
-            },
-          },
-          { text: `Attached PDF: "${pdfFilename}". User request: ${prompt}` },
-        ],
-      },
-      config: {
-        systemInstruction:
-          'You are Embrix AI. Analyze the attached PDF accurately using only information supported by the document. Flag anything unclear or not mentioned in the PDF. Respond clearly in Markdown with headings, concise bullets, or tables.',
-      },
-    },
-    callbacks.onDelta,
-    env,
-    { thinkingLevel: ThinkingLevel.LOW, signal }
-  );
-
-  if (!fullReply.trim()) {
-    throw new AiServiceError('Could not read text from this PDF document.', 502);
+  if (attachment.kind === 'pdf' && attachment.bytes.byteLength > INLINE_PDF_THRESHOLD_BYTES) {
+    callbacks.onDelta('Uploading large PDF to Gemini for processing...');
   }
 
-  callbacks.onDone({
-    reply: fullReply,
-    routedTool: 'pdf',
-    suggestedTitle,
-    attachment: {
-      filename: pdfFilename!,
-      fileSizeBytes: pdfSizeBytes || pdfBuffer.byteLength,
-    },
-  });
+  const prepared = await prepareAttachmentPart(attachment, env);
+  try {
+    const defaultPrompt =
+      attachment.kind === 'image'
+        ? 'Analyze this image carefully. Describe what you see, read any visible text, and highlight key details.'
+        : 'Please summarize this PDF document clearly and highlight its key takeaways.';
+    const prompt = latestText || defaultPrompt;
+
+    const { text: fullReply } = await generateFastStream(
+      {
+        contents: {
+          parts: [
+            prepared.part,
+            {
+              text: `Attached ${label}: "${attachment.filename}". User request: ${prompt}`,
+            },
+          ],
+        },
+        config: {
+          systemInstruction:
+            attachment.kind === 'image'
+              ? 'You are PakMind.Ai. Analyze the attached image accurately using only details visible in the image. Transcribe readable text verbatim when helpful, and state clearly if something is blurry or unclear. Respond cleanly in Markdown.'
+              : 'You are PakMind.Ai. Analyze the attached PDF accurately using only information supported by the document. Flag anything unclear or not mentioned in the PDF. Respond clearly in Markdown with headings, concise bullets, or tables.',
+        },
+      },
+      callbacks.onDelta,
+      env,
+      { thinkingLevel: ThinkingLevel.LOW, signal }
+    );
+
+    if (!fullReply.trim()) {
+      throw new AiServiceError(
+        attachment.kind === 'image'
+          ? 'Could not analyze this image. Please try another photo or prompt.'
+          : 'Could not read text from this PDF document.',
+        502
+      );
+    }
+
+    callbacks.onDone({
+      reply: fullReply,
+      routedTool: attachment.kind === 'image' ? 'image' : 'pdf',
+      suggestedTitle,
+      attachment: {
+        filename: attachment.filename,
+        fileSizeBytes: attachment.sizeBytes,
+        kind: attachment.kind,
+        mimeType: attachment.mimeType,
+      },
+    });
+  } finally {
+    await prepared.cleanup?.();
+  }
 }
