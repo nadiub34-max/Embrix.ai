@@ -99,12 +99,10 @@ function mapImageErrorStatus(code?: string): number {
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '6mb' }));
-
-  // --- API Normalization & CORS Preflight ---
+  // --- API Normalization & CORS Preflight (must run before body parsing so 400/413 errors keep CORS headers) ---
   const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
     .split(',')
-    .map((o) => o.trim().replace(/\/+$/, ''))
+    .map((o) => o.trim().replace(/\/+$/, '').toLowerCase())
     .filter(Boolean);
 
   app.use('/api', (req, res, next) => {
@@ -117,11 +115,13 @@ async function startServer() {
 
     const origin = req.get('Origin');
     if (origin) {
-      const normalizedOrigin = origin.replace(/\/+$/, '');
-      const host = req.get('X-Forwarded-Host') || req.get('Host');
+      const normalizedOrigin = origin.replace(/\/+$/, '').toLowerCase();
+      const rawForwardedHost = req.get('X-Forwarded-Host') || '';
+      const rawHost = rawForwardedHost.split(',')[0].trim() || req.get('Host') || '';
+      const normalizedHost = rawHost.toLowerCase();
       let sameOrigin = false;
       try {
-        sameOrigin = Boolean(host && new URL(normalizedOrigin).host === host);
+        sameOrigin = Boolean(normalizedHost && new URL(normalizedOrigin).host.toLowerCase() === normalizedHost);
       } catch {
         sameOrigin = false;
       }
@@ -134,6 +134,7 @@ async function startServer() {
 
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+    res.setHeader('Access-Control-Expose-Headers', 'Allow, Content-Type');
     res.setHeader('Access-Control-Max-Age', '86400');
 
     if (req.method === 'OPTIONS') {
@@ -142,6 +143,8 @@ async function startServer() {
     }
     next();
   });
+
+  app.use(express.json({ limit: '6mb' }));
 
   // --- Health & Capabilities ---
   app.get('/api/health', (_req, res) => {
@@ -622,6 +625,56 @@ async function startServer() {
   app.all('/api/*', (_req, res) => {
     res.status(404).json({ error: 'API route not found.' });
   });
+
+  // Always return JSON (never Express HTML pages) for /api middleware errors
+  app.use(
+    '/api',
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
+      const errObj = (err && typeof err === 'object' ? err : {}) as {
+        type?: string;
+        status?: number;
+        statusCode?: number;
+        code?: string;
+      };
+      if (errObj.type === 'entity.too.large' || errObj.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({
+          error: 'Request payload is too large. Maximum supported size is 25 MB for PDFs and 10 MB for images.',
+          code: 'PAYLOAD_TOO_LARGE',
+        });
+        return;
+      }
+      if (errObj.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+        res.status(400).json({
+          error: 'Invalid JSON request body.',
+          code: 'INVALID_JSON',
+        });
+        return;
+      }
+      const status =
+        typeof errObj.status === 'number' && errObj.status >= 400 && errObj.status < 600
+          ? errObj.status
+          : typeof errObj.statusCode === 'number' && errObj.statusCode >= 400 && errObj.statusCode < 600
+            ? errObj.statusCode
+            : 500;
+      console.error('PakMind.Ai API middleware error:', err instanceof Error ? err.message : err);
+      res.status(status).json({
+        error:
+          status >= 500
+            ? 'The server ran into a temporary error. Please try again in a moment.'
+            : 'Invalid API request.',
+        code: status >= 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST',
+      });
+    }
+  );
 
   // --- Frontend Serving ---
   if (process.env.NODE_ENV !== 'production') {

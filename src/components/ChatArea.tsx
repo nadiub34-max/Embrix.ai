@@ -190,6 +190,7 @@ interface ChatAreaProps {
   activeView: WorkspaceView;
   messages: ChatMessage[];
   isLoading: boolean;
+  loadingStatus?: string | null;
   error: string | null;
   onToggleSidebar: () => void;
   onOpenHistory: () => void;
@@ -209,6 +210,7 @@ export function ChatArea({
   activeView,
   messages,
   isLoading,
+  loadingStatus,
   error,
   onToggleSidebar,
   onOpenHistory,
@@ -239,6 +241,7 @@ export function ChatArea({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
+  const submittingRef = useRef(false);
 
   const filteredExplore = useMemo(() => {
     if (exploreCategory === 'All') return EXPLORE_PROMPTS;
@@ -345,17 +348,23 @@ export function ChatArea({
 
   const submitCurrent = async () => {
     const trimmed = input.trim();
-    if (isLoading) return;
+    if (isLoading || submittingRef.current) return;
 
     if (imageMode) {
       if (!trimmed) return;
+      submittingRef.current = true;
       setInput('');
       setImageMode(false);
-      await onGenerateImage(trimmed, aspectRatio);
+      try {
+        await onGenerateImage(trimmed, aspectRatio);
+      } finally {
+        submittingRef.current = false;
+      }
       return;
     }
 
     if (!trimmed && !attachedFile) return;
+    submittingRef.current = true;
     const defaultPrompt =
       attachedKind === 'image'
         ? `Describe and analyze this image (${attachedFile?.name || 'image'}).`
@@ -364,7 +373,11 @@ export function ChatArea({
     const fileToSend = attachedFile;
     setInput('');
     clearAttachment();
-    await onSendMessage(textToSend, fileToSend);
+    try {
+      await onSendMessage(textToSend, fileToSend);
+    } finally {
+      submittingRef.current = false;
+    }
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -805,7 +818,7 @@ export function ChatArea({
                 </div>
                 <div className="inline-flex items-center gap-2 rounded-2xl border border-zinc-200 bg-zinc-50 px-4 py-2 text-xs font-medium text-zinc-700 dark:border-zinc-800 dark:bg-[#111416] dark:text-zinc-300">
                   <Loader2 className="h-4 w-4 animate-spin text-emerald-600 dark:text-emerald-400" />
-                  <span>Thinking...</span>
+                  <span>{loadingStatus || 'Thinking...'}</span>
                 </div>
               </div>
             )}

@@ -119,6 +119,7 @@ export default function App() {
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
 
   const [loadingChatId, setLoadingChatId] = useState<string | null>(null);
+  const [loadingStatus, setLoadingStatus] = useState<string | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
 
   const conversationsRef = useRef<Conversation[]>(conversations);
@@ -127,6 +128,7 @@ export default function App() {
   userRef.current = user;
   const inFlightRef = useRef<Set<string>>(new Set());
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const lastAttachmentRef = useRef<Map<string, File>>(new Map());
 
   // Keep <html> class, theme-color meta, and localStorage in sync with theme toggle
   useEffect(() => {
@@ -248,6 +250,7 @@ export default function App() {
     abortControllersRef.current.set(targetConvId, abortController);
 
     setLoadingChatId(targetConvId);
+    setLoadingStatus('Thinking...');
     setChatError(null);
 
     const streamingMsgId = crypto.randomUUID();
@@ -300,12 +303,17 @@ export default function App() {
             }
           },
           onDelta: (chunk) => {
+            setLoadingStatus(null);
             streamedText += chunk;
             if (rafId === null) {
               rafId = requestAnimationFrame(flushStreamFrame);
             }
           },
+          onRetry: (attempt, maxAttempts) => {
+            setLoadingStatus(`Retrying (${attempt}/${maxAttempts})...`);
+          },
           onDone: async (result) => {
+            lastAttachmentRef.current.delete(targetConvId);
             if (rafId !== null) {
               cancelAnimationFrame(rafId);
               rafId = null;
@@ -415,13 +423,14 @@ export default function App() {
       setChatError(
         err instanceof Error && err.message
           ? err.message
-          : 'Could not reach the PakMind.Ai server. Please try again.'
+          : 'PakMind.Ai is temporarily unreachable. Your message is saved—please wait a moment and tap Retry.'
       );
     } finally {
       if (rafId !== null) cancelAnimationFrame(rafId);
       abortControllersRef.current.delete(targetConvId);
       inFlightRef.current.delete(targetConvId);
       setLoadingChatId((prev) => (prev === targetConvId ? null : prev));
+      setLoadingStatus(null);
     }
   };
 
@@ -477,6 +486,12 @@ export default function App() {
       return next;
     });
 
+    if (attachedFile) {
+      lastAttachmentRef.current.set(targetConvId, attachedFile);
+    } else {
+      lastAttachmentRef.current.delete(targetConvId);
+    }
+
     await runAssistantForThread(targetConvId, baseConv, attachedFile);
   };
 
@@ -493,6 +508,7 @@ export default function App() {
     const abortController = new AbortController();
     abortControllersRef.current.set(targetConvId, abortController);
     setLoadingChatId(targetConvId);
+    setLoadingStatus('Generating image...');
     setChatError(null);
     setActiveView('chat');
 
@@ -531,7 +547,12 @@ export default function App() {
     try {
       const result = await generateImageApi(
         { prompt: trimmed, aspectRatio },
-        { signal: abortController.signal }
+        {
+          signal: abortController.signal,
+          onRetry: (attempt, maxAttempts) => {
+            setLoadingStatus(`Retrying (${attempt}/${maxAttempts})...`);
+          },
+        }
       );
 
       const aiMsg: ChatMessage = {
@@ -571,6 +592,7 @@ export default function App() {
       abortControllersRef.current.delete(targetConvId);
       inFlightRef.current.delete(targetConvId);
       setLoadingChatId((prev) => (prev === targetConvId ? null : prev));
+      setLoadingStatus(null);
     }
   };
 
@@ -596,7 +618,12 @@ export default function App() {
       return next;
     });
 
-    await runAssistantForThread(current.id, trimmedConv);
+    const lastMsg = msgs[msgs.length - 1];
+    const retryAttachment = lastMsg?.attachment
+      ? lastAttachmentRef.current.get(current.id)
+      : undefined;
+
+    await runAssistantForThread(current.id, trimmedConv, retryAttachment);
   };
 
   const handleEditUserMessage = async (messageId: string, newText: string) => {
@@ -659,6 +686,7 @@ export default function App() {
       syncToGuestStorage(next, user);
       return next;
     });
+    lastAttachmentRef.current.delete(id);
     if (id === activeConversationId) {
       setActiveConversationId(createFreshDraftId());
       setChatError(null);
@@ -726,6 +754,7 @@ export default function App() {
         activeView={activeView}
         messages={activeMessages}
         isLoading={loadingChatId === activeConversationId}
+        loadingStatus={loadingChatId === activeConversationId ? loadingStatus : null}
         error={chatError}
         onToggleSidebar={handleToggleSidebar}
         onOpenHistory={handleOpenChatHistory}

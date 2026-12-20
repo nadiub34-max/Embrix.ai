@@ -39,6 +39,10 @@ const REQUEST_TIMEOUT_MS = 25_000;
 const CONVERSE_TIMEOUT_MS = 75_000;
 const IMAGE_TIMEOUT_MS = 60_000;
 const STREAM_IDLE_TIMEOUT_MS = 45_000;
+const MAX_RETRY_ATTEMPTS = 3;
+const BASE_RETRY_DELAY_MS = 600;
+
+export type RetryCallback = (attempt: number, maxAttempts: number, error: ApiClientError) => void;
 
 let inMemoryAuthToken: string | null = null;
 
@@ -141,9 +145,81 @@ function classifyNetworkFailure(err: unknown, timedOut: boolean): ApiClientError
   }
 
   return new ApiClientError(
-    'Could not reach the PakMind.Ai server. The backend may be restarting, temporarily unavailable, or blocked by a proxy/CORS policy.',
+    'Could not reach the PakMind.Ai server. The backend may be restarting or temporarily unavailable.',
     { code: 'SERVER_UNREACHABLE', category: 'network' }
   );
+}
+
+function isRetryableError(err: ApiClientError, allowQuotaRetry = true): boolean {
+  if (
+    err.category === 'aborted' ||
+    err.category === 'offline' ||
+    err.category === 'auth' ||
+    err.category === 'routing' ||
+    err.category === 'client'
+  ) {
+    return false;
+  }
+  if (err.code === 'BILLING_REQUIRED' || err.code === 'API_KEY_INVALID' || err.code === 'AI_NOT_CONFIGURED') {
+    return false;
+  }
+  if (err.category === 'network' || err.category === 'timeout') {
+    return true;
+  }
+  if (err.status === 429) {
+    return allowQuotaRetry;
+  }
+  if (err.status === 502 || err.status === 503 || err.status === 504) {
+    return true;
+  }
+  return false;
+}
+
+function formatExhaustedRetryError(err: ApiClientError, attemptsMade: number): ApiClientError {
+  if (attemptsMade <= 1) return err;
+  if (err.category === 'network') {
+    return new ApiClientError(
+      `PakMind.Ai is temporarily unreachable (tried ${attemptsMade} times). Your message is saved—please wait a moment and tap Retry.`,
+      { status: err.status, code: err.code || 'SERVER_UNREACHABLE', category: err.category }
+    );
+  }
+  if (err.category === 'timeout') {
+    return new ApiClientError(
+      `The server timed out after ${attemptsMade} attempts. Your message is saved—please tap Retry in a moment.`,
+      { status: err.status || 504, code: err.code || 'TIMEOUT', category: err.category }
+    );
+  }
+  return err;
+}
+
+function getBackoffDelayMs(attemptNumber: number): number {
+  const exponential = BASE_RETRY_DELAY_MS * Math.pow(2, Math.max(0, attemptNumber - 1));
+  const jitter = Math.floor(Math.random() * 250);
+  return Math.min(4_000, exponential + jitter);
+}
+
+function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  if (signal.aborted) {
+    return Promise.reject(
+      new ApiClientError('Request cancelled.', { status: 499, code: 'ABORTED', category: 'aborted' })
+    );
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(
+        new ApiClientError('Request cancelled.', { status: 499, code: 'ABORTED', category: 'aborted' })
+      );
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 function buildHttpError(
@@ -236,52 +312,72 @@ async function readErrorBody(response: Response): Promise<{ message?: string; co
 async function requestJson<T>(
   url: string,
   options: RequestInit = {},
-  timeoutMs = REQUEST_TIMEOUT_MS
+  timeoutMs = REQUEST_TIMEOUT_MS,
+  retryOptions?: { maxAttempts?: number; onRetry?: RetryCallback; allowQuotaRetry?: boolean }
 ): Promise<T> {
   const isFormData = options.body instanceof FormData;
   const headers = buildHeaders(
     isFormData ? undefined : { 'Content-Type': 'application/json' }
   );
-  const linked = createLinkedController(options.signal ?? undefined, timeoutMs);
+  const maxAttempts = Math.max(1, retryOptions?.maxAttempts ?? 1);
+  const allowQuotaRetry = retryOptions?.allowQuotaRetry ?? true;
 
-  try {
-    const response = await fetch(url, {
-      ...options,
-      credentials: 'same-origin',
-      headers: {
-        ...headers,
-        ...(options.headers as Record<string, string> | undefined),
-      },
-      signal: linked.controller.signal,
-    });
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const linked = createLinkedController(options.signal ?? undefined, timeoutMs);
+    try {
+      const response = await fetch(url, {
+        ...options,
+        credentials: 'same-origin',
+        headers: {
+          ...headers,
+          ...(options.headers as Record<string, string> | undefined),
+        },
+        signal: linked.controller.signal,
+      });
 
-    if (!response.ok) {
-      const parsedErr = await readErrorBody(response);
-      throw buildHttpError(response.status, parsedErr.message, parsedErr.code);
+      if (!response.ok) {
+        const parsedErr = await readErrorBody(response);
+        throw buildHttpError(response.status, parsedErr.message, parsedErr.code);
+      }
+
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.includes('application/json')) {
+        throw new ApiClientError(
+          'Server did not return JSON. Check that /api/* routes are handled by your backend or Cloudflare Worker.',
+          { status: response.status, code: 'INVALID_API_RESPONSE', category: 'routing' }
+        );
+      }
+
+      return (await response.json()) as T;
+    } catch (err) {
+      const apiErr = classifyNetworkFailure(err, linked.didTimeout());
+      const canRetry =
+        attempt < maxAttempts &&
+        !options.signal?.aborted &&
+        isRetryableError(apiErr, allowQuotaRetry);
+      if (!canRetry) {
+        throw formatExhaustedRetryError(apiErr, attempt);
+      }
+      const nextAttempt = attempt + 1;
+      retryOptions?.onRetry?.(nextAttempt, maxAttempts, apiErr);
+      await waitWithAbort(getBackoffDelayMs(attempt), options.signal ?? undefined);
+    } finally {
+      linked.cleanup();
     }
-
-    const contentType = (response.headers.get('content-type') || '').toLowerCase();
-    if (!contentType.includes('application/json')) {
-      throw new ApiClientError(
-        'Server did not return JSON. Check that /api/* routes are handled by your backend or Cloudflare Worker.',
-        { status: response.status, code: 'INVALID_API_RESPONSE', category: 'routing' }
-      );
-    }
-
-    return (await response.json()) as T;
-  } catch (err) {
-    throw classifyNetworkFailure(err, linked.didTimeout());
-  } finally {
-    linked.cleanup();
   }
+
+  throw new ApiClientError(
+    `PakMind.Ai is temporarily unreachable (tried ${maxAttempts} times). Please tap Retry in a moment.`,
+    { code: 'SERVER_UNREACHABLE', category: 'network' }
+  );
 }
 
 export async function fetchHealth(): Promise<{ ok: boolean; capabilities: ToolCapabilityStatus }> {
-  return requestJson('/api/health', {}, 10_000);
+  return requestJson('/api/health', {}, 10_000, { maxAttempts: MAX_RETRY_ATTEMPTS, allowQuotaRetry: false });
 }
 
 export async function fetchCurrentUser(): Promise<{ user: UserProfile | null }> {
-  return requestJson('/api/auth/me', {}, 10_000);
+  return requestJson('/api/auth/me', {}, 10_000, { maxAttempts: 2, allowQuotaRetry: false });
 }
 
 export async function signUp(input: {
@@ -362,9 +458,14 @@ export async function sendConversationTurn(
     file?: File | null;
     pdfFile?: File | null;
   },
-  options?: { signal?: AbortSignal }
+  options?: { signal?: AbortSignal; maxAttempts?: number; onRetry?: RetryCallback }
 ): Promise<ConverseResponse> {
   const attached = input.file || input.pdfFile || null;
+  const retryConfig = {
+    maxAttempts: options?.maxAttempts ?? MAX_RETRY_ATTEMPTS,
+    onRetry: options?.onRetry,
+    allowQuotaRetry: true,
+  };
   if (attached) {
     const formData = new FormData();
     formData.append('messages', JSON.stringify(input.messages));
@@ -376,7 +477,8 @@ export async function sendConversationTurn(
         body: formData,
         signal: options?.signal,
       },
-      CONVERSE_TIMEOUT_MS
+      CONVERSE_TIMEOUT_MS,
+      retryConfig
     );
   }
 
@@ -387,7 +489,8 @@ export async function sendConversationTurn(
       body: JSON.stringify({ messages: input.messages }),
       signal: options?.signal,
     },
-    CONVERSE_TIMEOUT_MS
+    CONVERSE_TIMEOUT_MS,
+    retryConfig
   );
 }
 
@@ -397,79 +500,118 @@ export async function generateImageApi(
     aspectRatio?: '1:1' | '16:9' | '4:3' | '3:4';
     style?: string;
   },
-  options?: { signal?: AbortSignal }
+  options?: { signal?: AbortSignal; onRetry?: RetryCallback }
 ): Promise<{
   ok: boolean;
   image: ImageArtifact;
   error?: string;
   code?: string;
 }> {
-  const linked = createLinkedController(options?.signal, IMAGE_TIMEOUT_MS);
+  for (let attempt = 1; attempt <= MAX_RETRY_ATTEMPTS; attempt++) {
+    const linked = createLinkedController(options?.signal, IMAGE_TIMEOUT_MS);
 
-  try {
-    const response = await fetch('/api/ai/image', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: buildHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(input),
-      signal: linked.controller.signal,
-    });
+    try {
+      const response = await fetch('/api/ai/image', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: buildHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(input),
+        signal: linked.controller.signal,
+      });
 
-    const contentType = (response.headers.get('content-type') || '').toLowerCase();
-    if (!contentType.includes('application/json')) {
-      const parsedErr = await readErrorBody(response);
-      const httpErr = buildHttpError(response.status, parsedErr.message, parsedErr.code);
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.includes('application/json')) {
+        const parsedErr = await readErrorBody(response);
+        const httpErr = buildHttpError(response.status, parsedErr.message, parsedErr.code);
+        if (
+          attempt < MAX_RETRY_ATTEMPTS &&
+          !options?.signal?.aborted &&
+          isRetryableError(httpErr, false)
+        ) {
+          options?.onRetry?.(attempt + 1, MAX_RETRY_ATTEMPTS, httpErr);
+          linked.cleanup();
+          await waitWithAbort(getBackoffDelayMs(attempt), options?.signal);
+          continue;
+        }
+        return {
+          ok: false,
+          image: {
+            connected: false,
+            prompt: input.prompt,
+            style: input.style || 'Natural',
+            aspectRatio: input.aspectRatio || '1:1',
+            errorCode: httpErr.code,
+            message: formatExhaustedRetryError(httpErr, attempt).message,
+          },
+          error: formatExhaustedRetryError(httpErr, attempt).message,
+          code: httpErr.code,
+        };
+      }
+
+      const data = (await response.json().catch(() => ({}))) as {
+        image?: ImageArtifact;
+        error?: string;
+        code?: string;
+      };
+
+      if (response.ok && data.image?.connected && data.image.imageDataUrl) {
+        return { ok: true, image: data.image };
+      }
+
+      const httpErr = buildHttpError(
+        response.status || 500,
+        data.image?.message || data.error,
+        data.image?.errorCode || data.code
+      );
+
+      if (
+        attempt < MAX_RETRY_ATTEMPTS &&
+        !options?.signal?.aborted &&
+        isRetryableError(httpErr, false)
+      ) {
+        options?.onRetry?.(attempt + 1, MAX_RETRY_ATTEMPTS, httpErr);
+        linked.cleanup();
+        await waitWithAbort(getBackoffDelayMs(attempt), options?.signal);
+        continue;
+      }
+
+      const fallbackImage: ImageArtifact = data.image || {
+        connected: false,
+        prompt: input.prompt,
+        style: input.style || 'Natural',
+        aspectRatio: input.aspectRatio || '1:1',
+        errorCode: httpErr.code,
+        message: httpErr.message,
+      };
+
       return {
         ok: false,
-        image: {
-          connected: false,
-          prompt: input.prompt,
-          style: input.style || 'Natural',
-          aspectRatio: input.aspectRatio || '1:1',
-          errorCode: httpErr.code,
-          message: httpErr.message,
-        },
-        error: httpErr.message,
-        code: httpErr.code,
+        image: fallbackImage,
+        error: fallbackImage.message || httpErr.message,
+        code: fallbackImage.errorCode || httpErr.code,
       };
+    } catch (err) {
+      const apiErr = classifyNetworkFailure(err, linked.didTimeout());
+      linked.cleanup();
+      if (
+        attempt < MAX_RETRY_ATTEMPTS &&
+        !options?.signal?.aborted &&
+        isRetryableError(apiErr, false)
+      ) {
+        options?.onRetry?.(attempt + 1, MAX_RETRY_ATTEMPTS, apiErr);
+        await waitWithAbort(getBackoffDelayMs(attempt), options?.signal);
+        continue;
+      }
+      throw formatExhaustedRetryError(apiErr, attempt);
+    } finally {
+      linked.cleanup();
     }
-
-    const data = (await response.json().catch(() => ({}))) as {
-      image?: ImageArtifact;
-      error?: string;
-      code?: string;
-    };
-
-    if (response.ok && data.image?.connected && data.image.imageDataUrl) {
-      return { ok: true, image: data.image };
-    }
-
-    const httpErr = buildHttpError(
-      response.status || 500,
-      data.image?.message || data.error,
-      data.image?.errorCode || data.code
-    );
-
-    const fallbackImage: ImageArtifact = data.image || {
-      connected: false,
-      prompt: input.prompt,
-      style: input.style || 'Natural',
-      aspectRatio: input.aspectRatio || '1:1',
-      errorCode: httpErr.code,
-      message: httpErr.message,
-    };
-
-    return {
-      ok: false,
-      image: fallbackImage,
-      error: fallbackImage.message || httpErr.message,
-      code: fallbackImage.errorCode || httpErr.code,
-    };
-  } catch (err) {
-    throw classifyNetworkFailure(err, linked.didTimeout());
-  } finally {
-    linked.cleanup();
   }
+
+  throw new ApiClientError(
+    `PakMind.Ai is temporarily unreachable (tried ${MAX_RETRY_ATTEMPTS} times). Please tap Retry in a moment.`,
+    { code: 'SERVER_UNREACHABLE', category: 'network' }
+  );
 }
 
 export async function streamConversationTurn(
@@ -482,162 +624,190 @@ export async function streamConversationTurn(
     onMeta?: (meta: { routedTool: string; suggestedTitle: string }) => void;
     onDelta: (chunk: string) => void;
     onDone: (result: ConverseResponse) => void;
+    onRetry?: RetryCallback;
   },
-  options?: { signal?: AbortSignal }
+  options?: { signal?: AbortSignal; maxAttempts?: number }
 ): Promise<void> {
   const attached = input.file || input.pdfFile || null;
   const isFormData = Boolean(attached);
-  let body: BodyInit;
-  if (attached) {
-    const formData = new FormData();
-    formData.append('messages', JSON.stringify(input.messages));
-    formData.append('file', attached);
-    body = formData;
-  } else {
-    body = JSON.stringify({ messages: input.messages });
-  }
+  const maxAttempts = Math.max(1, options?.maxAttempts ?? MAX_RETRY_ATTEMPTS);
 
-  const linked = createLinkedController(options?.signal, STREAM_IDLE_TIMEOUT_MS);
-  let receivedAnyDelta = false;
-  let receivedDone = false;
-  let receivedServerError = false;
-
-  try {
-    let response: Response;
-    try {
-      response = await fetch('/api/ai/converse/stream', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: buildHeaders(isFormData ? undefined : { 'Content-Type': 'application/json' }),
-        body,
-        signal: linked.controller.signal,
-      });
-    } catch (err) {
-      throw classifyNetworkFailure(err, linked.didTimeout());
+  const buildBody = (): BodyInit => {
+    if (attached) {
+      const formData = new FormData();
+      formData.append('messages', JSON.stringify(input.messages));
+      formData.append('file', attached);
+      return formData;
     }
+    return JSON.stringify({ messages: input.messages });
+  };
 
-    if (!response.ok) {
-      const parsedErr = await readErrorBody(response);
-      throw buildHttpError(response.status, parsedErr.message, parsedErr.code);
-    }
-
-    const contentType = (response.headers.get('content-type') || '').toLowerCase();
-    if (!contentType.includes('text/event-stream')) {
-      // If a proxy returned JSON directly or SPA HTML instead of SSE, handle accurately
-      if (contentType.includes('application/json')) {
-        const direct = (await response.json()) as ConverseResponse;
-        if (direct?.reply) {
-          callbacks.onDone(direct);
-          return;
-        }
-      }
-      throw new ApiClientError(
-        'Streaming endpoint did not return an event stream. Verify Cloudflare Worker routing for /api/ai/converse/stream.',
-        { status: response.status, code: 'INVALID_STREAM_RESPONSE', category: 'routing' }
-      );
-    }
-
-    if (!response.body) {
-      const fallback = await sendConversationTurn(input, { signal: options?.signal });
-      callbacks.onDone(fallback);
-      return;
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    const processEventBlock = (rawEvent: string) => {
-      let eventType = 'message';
-      let dataStr = '';
-      for (const line of rawEvent.split('\n')) {
-        if (!line || line.startsWith(':')) {
-          // Ignore SSE keepalive/connected comment lines
-          continue;
-        }
-        if (line.startsWith('event:')) {
-          eventType = line.slice(6).trim();
-        } else if (line.startsWith('data:')) {
-          dataStr += line.slice(5).trim();
-        }
-      }
-
-      if (!dataStr) return;
-
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(dataStr) as Record<string, unknown>;
-      } catch {
-        return;
-      }
-
-      if (eventType === 'meta') {
-        if (typeof parsed.routedTool === 'string' && typeof parsed.suggestedTitle === 'string') {
-          callbacks.onMeta?.({
-            routedTool: parsed.routedTool,
-            suggestedTitle: parsed.suggestedTitle,
-          });
-        }
-      } else if (eventType === 'delta' && typeof parsed.text === 'string') {
-        receivedAnyDelta = true;
-        callbacks.onDelta(parsed.text);
-      } else if (eventType === 'done') {
-        receivedDone = true;
-        callbacks.onDone(parsed as unknown as ConverseResponse);
-      } else if (eventType === 'error') {
-        receivedServerError = true;
-        const status = typeof parsed.status === 'number' ? parsed.status : 500;
-        const code = typeof parsed.code === 'string' ? parsed.code : undefined;
-        const msg = typeof parsed.error === 'string' ? parsed.error : undefined;
-        throw buildHttpError(status, msg, code);
-      }
-    };
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const linked = createLinkedController(options?.signal, STREAM_IDLE_TIMEOUT_MS);
+    let receivedAnyDelta = false;
+    let receivedDone = false;
+    let receivedServerError = false;
 
     try {
-      while (true) {
-        linked.resetTimeout();
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
-
-        let boundary = buffer.indexOf('\n\n');
-        while (boundary !== -1) {
-          const rawEvent = buffer.slice(0, boundary);
-          buffer = buffer.slice(boundary + 2);
-          processEventBlock(rawEvent);
-          boundary = buffer.indexOf('\n\n');
-        }
-      }
-
-      buffer += decoder.decode().replace(/\r\n/g, '\n');
-      if (buffer.trim()) {
-        processEventBlock(buffer);
-      }
-    } catch (err) {
-      if (err instanceof ApiClientError) throw err;
-      throw classifyNetworkFailure(err, linked.didTimeout());
-    } finally {
+      let response: Response;
       try {
-        reader.releaseLock();
-      } catch {
-        // ignore release error
+        response = await fetch('/api/ai/converse/stream', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: buildHeaders(isFormData ? undefined : { 'Content-Type': 'application/json' }),
+          body: buildBody(),
+          signal: linked.controller.signal,
+        });
+      } catch (err) {
+        throw classifyNetworkFailure(err, linked.didTimeout());
       }
-    }
 
-    if (!receivedDone) {
-      // Single automatic fallback to non-streaming POST /api/ai/converse if stream closed before sending any text
-      if (!receivedAnyDelta && !receivedServerError && !options?.signal?.aborted) {
-        const fallback = await sendConversationTurn(input, { signal: options?.signal });
+      if (!response.ok) {
+        const parsedErr = await readErrorBody(response);
+        throw buildHttpError(response.status, parsedErr.message, parsedErr.code);
+      }
+
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.includes('text/event-stream')) {
+        // If a proxy returned JSON directly or SPA HTML instead of SSE, handle accurately
+        if (contentType.includes('application/json')) {
+          const direct = (await response.json()) as ConverseResponse;
+          if (direct?.reply) {
+            callbacks.onDone(direct);
+            return;
+          }
+        }
+        throw new ApiClientError(
+          'Streaming endpoint did not return an event stream. Verify Cloudflare Worker routing for /api/ai/converse/stream.',
+          { status: response.status, code: 'INVALID_STREAM_RESPONSE', category: 'routing' }
+        );
+      }
+
+      if (!response.body) {
+        const fallback = await sendConversationTurn(input, {
+          signal: options?.signal,
+          maxAttempts: 1,
+        });
         callbacks.onDone(fallback);
         return;
       }
-      throw new ApiClientError(
-        'The response stream ended before finishing. Partial text was kept—tap Retry to continue.',
-        { status: 502, code: 'STREAM_INTERRUPTED', category: 'network' }
-      );
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      const processEventBlock = (rawEvent: string) => {
+        let eventType = 'message';
+        let dataStr = '';
+        for (const line of rawEvent.split('\n')) {
+          if (!line || line.startsWith(':')) {
+            // Ignore SSE keepalive/connected comment lines
+            continue;
+          }
+          if (line.startsWith('event:')) {
+            eventType = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataStr += line.slice(5).trim();
+          }
+        }
+
+        if (!dataStr) return;
+
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(dataStr) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+
+        if (eventType === 'meta') {
+          if (typeof parsed.routedTool === 'string' && typeof parsed.suggestedTitle === 'string') {
+            callbacks.onMeta?.({
+              routedTool: parsed.routedTool,
+              suggestedTitle: parsed.suggestedTitle,
+            });
+          }
+        } else if (eventType === 'delta' && typeof parsed.text === 'string') {
+          receivedAnyDelta = true;
+          callbacks.onDelta(parsed.text);
+        } else if (eventType === 'done') {
+          receivedDone = true;
+          callbacks.onDone(parsed as unknown as ConverseResponse);
+        } else if (eventType === 'error') {
+          receivedServerError = true;
+          const status = typeof parsed.status === 'number' ? parsed.status : 500;
+          const code = typeof parsed.code === 'string' ? parsed.code : undefined;
+          const msg = typeof parsed.error === 'string' ? parsed.error : undefined;
+          throw buildHttpError(status, msg, code);
+        }
+      };
+
+      try {
+        while (true) {
+          linked.resetTimeout();
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+
+          let boundary = buffer.indexOf('\n\n');
+          while (boundary !== -1) {
+            const rawEvent = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            processEventBlock(rawEvent);
+            boundary = buffer.indexOf('\n\n');
+          }
+        }
+
+        buffer += decoder.decode().replace(/\r\n/g, '\n');
+        if (buffer.trim()) {
+          processEventBlock(buffer);
+        }
+      } catch (err) {
+        if (err instanceof ApiClientError) throw err;
+        throw classifyNetworkFailure(err, linked.didTimeout());
+      } finally {
+        try {
+          reader.releaseLock();
+        } catch {
+          // ignore release error
+        }
+      }
+
+      if (!receivedDone) {
+        // Single automatic fallback to non-streaming POST /api/ai/converse if stream closed before sending any text
+        if (!receivedAnyDelta && !receivedServerError && !options?.signal?.aborted) {
+          const fallback = await sendConversationTurn(input, {
+            signal: options?.signal,
+            maxAttempts: 1,
+          });
+          callbacks.onDone(fallback);
+          return;
+        }
+        throw new ApiClientError(
+          'The response stream ended before finishing. Partial text was kept—tap Retry to continue.',
+          { status: 502, code: 'STREAM_INTERRUPTED', category: 'network' }
+        );
+      }
+
+      return;
+    } catch (err) {
+      const apiErr = classifyNetworkFailure(err, linked.didTimeout());
+      // Never retry once partial text has been streamed (avoids duplicated text)
+      const canRetry =
+        !receivedAnyDelta &&
+        attempt < maxAttempts &&
+        !options?.signal?.aborted &&
+        isRetryableError(apiErr, true);
+      if (!canRetry) {
+        throw formatExhaustedRetryError(apiErr, attempt);
+      }
+      const nextAttempt = attempt + 1;
+      callbacks.onRetry?.(nextAttempt, maxAttempts, apiErr);
+      linked.cleanup();
+      await waitWithAbort(getBackoffDelayMs(attempt), options?.signal);
+    } finally {
+      linked.cleanup();
     }
-  } finally {
-    linked.cleanup();
   }
 }
 

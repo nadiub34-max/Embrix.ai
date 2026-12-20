@@ -260,13 +260,25 @@ function toPublicUser(user: StoredUser): UserProfile {
 function getAllowedOrigins(env: Env): string[] {
   if (!env.ALLOWED_ORIGINS) return [];
   return env.ALLOWED_ORIGINS.split(',')
-    .map((o) => o.trim().replace(/\/+$/, ''))
+    .map((o) => o.trim().replace(/\/+$/, '').toLowerCase())
     .filter(Boolean);
 }
 
-function isAllowedOrigin(origin: string, requestUrl: URL, env: Env): boolean {
-  const normalized = origin.replace(/\/+$/, '');
-  if (normalized === requestUrl.origin) return true;
+function isAllowedOrigin(origin: string, request: Request, requestUrl: URL, env: Env): boolean {
+  const normalized = origin.replace(/\/+$/, '').toLowerCase();
+  if (normalized === requestUrl.origin.toLowerCase()) return true;
+  const rawForwardedHost = request.headers.get('X-Forwarded-Host') || '';
+  const forwardedHost = rawForwardedHost.split(',')[0].trim().toLowerCase();
+  const hostHeader = (forwardedHost || request.headers.get('Host') || '').toLowerCase();
+  if (hostHeader) {
+    try {
+      if (new URL(normalized).host.toLowerCase() === hostHeader) {
+        return true;
+      }
+    } catch {
+      // ignore malformed origin
+    }
+  }
   return getAllowedOrigins(env).includes(normalized);
 }
 
@@ -275,7 +287,7 @@ function buildCorsHeaders(request: Request, env: Env): Headers {
   const origin = request.headers.get('Origin');
   const requestUrl = new URL(request.url);
 
-  if (origin && isAllowedOrigin(origin, requestUrl, env)) {
+  if (origin && isAllowedOrigin(origin, request, requestUrl, env)) {
     headers.set('Access-Control-Allow-Origin', origin);
     headers.set('Access-Control-Allow-Credentials', 'true');
     headers.set('Vary', 'Origin');
@@ -325,7 +337,7 @@ function verifyCsrfOnCookieMutation(request: Request, env: Env): boolean {
   }
   const origin = request.headers.get('Origin');
   if (!origin) return false;
-  return isAllowedOrigin(origin, new URL(request.url), env);
+  return isAllowedOrigin(origin, request, new URL(request.url), env);
 }
 
 function mapImageErrorStatus(code?: string): number {
@@ -1110,7 +1122,20 @@ export default {
   async fetch(request: Request, env: Env, _ctx: ExecutionContextLike): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
-      return handleApiRequest(request, env);
+      try {
+        return await handleApiRequest(request, env);
+      } catch (err) {
+        console.error('PakMind.Ai Worker unhandled API error:', err instanceof Error ? err.message : err);
+        const corsHeaders = buildCorsHeaders(request, env);
+        return jsonResponse(
+          {
+            error: 'The server ran into a temporary error. Please try again in a moment.',
+            code: 'WORKER_INTERNAL_ERROR',
+          },
+          500,
+          corsHeaders
+        );
+      }
     }
     return env.ASSETS.fetch(request);
   },
