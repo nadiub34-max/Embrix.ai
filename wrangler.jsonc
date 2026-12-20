@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "embrix-ai",
+  "main": "worker.ts",
+  "compatibility_date": "2025-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  }
+  // Optional: Bind a Cloudflare KV namespace named EMBRIX_KV to enable
+  // persistent user accounts and cloud-synced conversation history on Workers.
+  // Guest chat, streaming, website builder, thumbnail studio, and PDF analysis
+  // work without KV (only GEMINI_API_KEY is required).
+  //
+  // "kv_namespaces": [
+  //   {
+  //     "binding": "EMBRIX_KV",
+  //     "id": "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+  //   }
+  // ]
+}

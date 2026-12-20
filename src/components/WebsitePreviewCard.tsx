@@ -60,14 +60,16 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
 
   return (
     <>
-      <div className="mt-3 overflow-hidden rounded-3xl border border-slate-200 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3.5 py-2.5">
-          <div className="flex items-center gap-1 rounded-2xl bg-slate-200/70 p-1">
+      <div className="mt-3 overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0A101E]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-[#0D1528]">
+          <div className="flex items-center gap-1 rounded-xl bg-slate-200/70 p-0.5 dark:bg-slate-900">
             <button
               type="button"
               onClick={() => setTab('preview')}
-              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium transition-colors ${
-                tab === 'preview' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-[10px] px-3 text-xs font-medium transition-colors ${
+                tab === 'preview'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-[#19253F] dark:text-white'
+                  : 'text-slate-600 dark:text-slate-400'
               }`}
             >
               <Eye className="h-3.5 w-3.5" />
@@ -76,8 +78,10 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
             <button
               type="button"
               onClick={() => setTab('code')}
-              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium transition-colors ${
-                tab === 'code' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-[10px] px-3 text-xs font-medium transition-colors ${
+                tab === 'code'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-[#19253F] dark:text-white'
+                  : 'text-slate-600 dark:text-slate-400'
               }`}
             >
               <Code2 className="h-3.5 w-3.5" />
@@ -88,13 +92,15 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
           <div className="flex flex-wrap items-center gap-1.5">
             {tab === 'preview' && (
               <>
-                <div className="hidden items-center gap-0.5 rounded-full border border-slate-200 bg-white p-0.5 sm:flex">
+                <div className="hidden items-center gap-0.5 rounded-xl border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-[#0A101E] sm:flex">
                   <button
                     type="button"
                     onClick={() => setViewport('desktop')}
                     aria-label="Desktop preview"
-                    className={`rounded-full p-1.5 ${
-                      viewport === 'desktop' ? 'bg-blue-50 text-blue-600' : 'text-slate-500'
+                    className={`rounded-lg p-1.5 ${
+                      viewport === 'desktop'
+                        ? 'bg-blue-50 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400'
+                        : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
                     <Monitor className="h-3.5 w-3.5" />
@@ -103,8 +109,10 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
                     type="button"
                     onClick={() => setViewport('mobile')}
                     aria-label="Mobile preview"
-                    className={`rounded-full p-1.5 ${
-                      viewport === 'mobile' ? 'bg-blue-50 text-blue-600' : 'text-slate-500'
+                    className={`rounded-lg p-1.5 ${
+                      viewport === 'mobile'
+                        ? 'bg-blue-50 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400'
+                        : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
                     <Smartphone className="h-3.5 w-3.5" />
@@ -113,7 +121,7 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
                 <button
                   type="button"
                   onClick={() => setFullscreen(true)}
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0A101E] dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
                   <span>Full Screen</span>
@@ -124,7 +132,7 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
             <button
               type="button"
               onClick={handleDownloadHtml}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0A101E] dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <Download className="h-3.5 w-3.5" />
               <span>HTML</span>
@@ -132,7 +140,7 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
             <button
               type="button"
               onClick={handleDownloadZip}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0A101E] dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <Download className="h-3.5 w-3.5" />
               <span>ZIP</span>
@@ -141,19 +149,19 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
         </div>
 
         {tab === 'preview' ? (
-          <div className="flex justify-center bg-slate-100 p-2.5 sm:p-3">
+          <div className="flex justify-center bg-slate-100 p-2.5 dark:bg-[#050811] sm:p-3">
             <iframe
               title={website.title}
               sandbox="allow-scripts"
               srcDoc={website.previewHtml}
-              className={`h-[480px] rounded-2xl border border-slate-200 bg-white transition-all ${
+              className={`h-[480px] rounded-xl border border-slate-200 bg-white transition-all dark:border-slate-800 ${
                 viewport === 'mobile' ? 'w-[360px] max-w-full' : 'w-full'
               }`}
             />
           </div>
         ) : (
-          <div className="bg-slate-950 text-slate-100">
-            <div className="flex items-center justify-between border-b border-slate-800 px-3.5 py-2.5">
+          <div className="bg-[#070D1A] text-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-3.5 py-2">
               <div className="flex items-center gap-1">
                 {(
                   [
@@ -166,8 +174,8 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
                     key={item.id}
                     type="button"
                     onClick={() => setFileTab(item.id)}
-                    className={`rounded-full px-3 py-1 font-mono text-xs ${
-                      fileTab === item.id ? 'bg-slate-800 text-white' : 'text-slate-400'
+                    className={`rounded-lg px-2.5 py-1 font-mono text-xs ${
+                      fileTab === item.id ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     {item.label}
@@ -177,7 +185,7 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs text-slate-300 hover:bg-slate-800"
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
               >
                 {copied ? (
                   <Check className="h-3.5 w-3.5 text-blue-400" />
@@ -196,20 +204,20 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
 
       {fullscreen && (
         <div
-          className="fixed inset-0 z-50 flex flex-col bg-white"
+          className="fixed inset-0 z-50 flex flex-col bg-white dark:bg-[#050811]"
           role="dialog"
           aria-modal="true"
           aria-label={`${website.title} full screen preview`}
         >
-          <div className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 px-4">
-            <span className="font-display text-sm font-semibold text-slate-900 truncate">
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
+            <span className="truncate font-display text-sm font-semibold text-slate-900 dark:text-white">
               {website.title}
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleDownloadHtml}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-slate-200 px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Download HTML</span>
@@ -218,18 +226,18 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
                 type="button"
                 onClick={() => setFullscreen(false)}
                 aria-label="Exit full screen preview"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 text-slate-700 hover:bg-slate-50"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
           </div>
-          <div className="flex-1 bg-slate-100 p-2 sm:p-3">
+          <div className="flex-1 bg-slate-100 p-2 dark:bg-[#050811] sm:p-3">
             <iframe
               title={`${website.title} full screen`}
               sandbox="allow-scripts"
               srcDoc={website.previewHtml}
-              className="h-full w-full rounded-2xl border border-slate-200 bg-white"
+              className="h-full w-full rounded-xl border border-slate-200 bg-white dark:border-slate-800"
             />
           </div>
         </div>

@@ -25,12 +25,12 @@ import {
   updateUser,
   upsertConversationForUser,
 } from './server/storage.ts';
-import { normalizeAiError } from './server/ai/client.ts';
+import { hasConfiguredGeminiKey, isWebSearchEnabled, normalizeAiError } from './server/ai/client.ts';
 import {
   assemblePreviewHtml,
   converseStream,
   converseWithAssistant,
-  type ChatTurnInput,
+  sanitizeTurns,
 } from './server/ai/providers/textProvider.ts';
 import { imageProvider } from './server/ai/providers/imageProvider.ts';
 import type { ChatMessage } from './src/types/ai.ts';
@@ -57,14 +57,55 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '6mb' }));
 
+  // --- API Normalization & CORS Preflight ---
+  const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  app.use('/api', (req, res, next) => {
+    const qIdx = req.url.indexOf('?');
+    const rawPath = qIdx >= 0 ? req.url.slice(0, qIdx) : req.url;
+    const query = qIdx >= 0 ? req.url.slice(qIdx) : '';
+    if (rawPath.length > 1 && rawPath.endsWith('/')) {
+      req.url = `${rawPath.replace(/\/+$/, '')}${query}`;
+    }
+
+    const origin = req.get('Origin');
+    if (origin) {
+      const normalizedOrigin = origin.replace(/\/+$/, '');
+      const host = req.get('X-Forwarded-Host') || req.get('Host');
+      let sameOrigin = false;
+      try {
+        sameOrigin = Boolean(host && new URL(normalizedOrigin).host === host);
+      } catch {
+        sameOrigin = false;
+      }
+      if (sameOrigin || allowedOrigins.includes(normalizedOrigin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        res.setHeader('Vary', 'Origin');
+      }
+    }
+
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+    res.setHeader('Access-Control-Max-Age', '86400');
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   // --- Health & Capabilities ---
   app.get('/api/health', (_req, res) => {
-    const hasGeminiKey =
-      Boolean(process.env.GEMINI_API_KEY?.trim()) &&
-      process.env.GEMINI_API_KEY?.trim() !== 'MY_GEMINI_API_KEY';
+    const hasGeminiKey = hasConfiguredGeminiKey();
 
     res.json({
       ok: true,
+      runtime: 'node-express',
       capabilities: {
         chat: hasGeminiKey,
         router: hasGeminiKey,
@@ -73,6 +114,7 @@ async function startServer() {
         writer: hasGeminiKey,
         pdf: hasGeminiKey,
         image: imageProvider.isConnected(),
+        webSearch: isWebSearchEnabled(),
       },
     });
   });
@@ -278,18 +320,7 @@ async function startServer() {
     const handleConverse = async (rawMessages: unknown, file?: Express.Multer.File) => {
       try {
         const parsedMessages = typeof rawMessages === 'string' ? JSON.parse(rawMessages) : rawMessages;
-        const messages: ChatTurnInput[] = Array.isArray(parsedMessages)
-          ? parsedMessages
-              .filter(
-                (m: unknown): m is ChatTurnInput =>
-                  typeof m === 'object' &&
-                  m !== null &&
-                  ((m as { role?: string }).role === 'user' ||
-                    (m as { role?: string }).role === 'assistant') &&
-                  typeof (m as { content?: unknown }).content === 'string'
-              )
-              .slice(-24)
-          : [];
+        const messages = sanitizeTurns(parsedMessages);
 
         if (file) {
           const header = file.buffer.subarray(0, 5).toString('ascii');
@@ -305,16 +336,27 @@ async function startServer() {
           return;
         }
 
+        const abortController = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) {
+            abortController.abort();
+          }
+        });
+
         const result = await converseWithAssistant({
           messages,
           pdfBuffer: file?.buffer,
           pdfFilename: file ? path.basename(file.originalname) : undefined,
           pdfSizeBytes: file?.size,
+          signal: abortController.signal,
         });
 
-        res.json(result);
+        if (!res.writableEnded) {
+          res.json(result);
+        }
       } catch (err) {
         const normalized = normalizeAiError(err);
+        if (normalized.code === 'ABORTED' || res.writableEnded) return;
         res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
       }
     };
@@ -337,18 +379,7 @@ async function startServer() {
     const handleStream = async (rawMessages: unknown, file?: Express.Multer.File) => {
       try {
         const parsedMessages = typeof rawMessages === 'string' ? JSON.parse(rawMessages) : rawMessages;
-        const messages: ChatTurnInput[] = Array.isArray(parsedMessages)
-          ? parsedMessages
-              .filter(
-                (m: unknown): m is ChatTurnInput =>
-                  typeof m === 'object' &&
-                  m !== null &&
-                  ((m as { role?: string }).role === 'user' ||
-                    (m as { role?: string }).role === 'assistant') &&
-                  typeof (m as { content?: unknown }).content === 'string'
-              )
-              .slice(-24)
-          : [];
+        const messages = sanitizeTurns(parsedMessages);
 
         if (file) {
           const header = file.buffer.subarray(0, 5).toString('ascii');
@@ -367,30 +398,46 @@ async function startServer() {
         res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
         res.setHeader('Cache-Control', 'no-cache, no-transform');
         res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
         res.flushHeaders?.();
 
+        const abortController = new AbortController();
+        const onClose = () => {
+          if (!res.writableEnded) {
+            abortController.abort();
+          }
+        };
+        res.on('close', onClose);
+
         const sendEvent = (event: string, data: unknown) => {
+          if (res.writableEnded || abortController.signal.aborted) return;
           res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
         };
 
-        await converseStream(
-          {
-            messages,
-            pdfBuffer: file?.buffer,
-            pdfFilename: file ? path.basename(file.originalname) : undefined,
-            pdfSizeBytes: file?.size,
-          },
-          {
-            onMeta: (meta) => sendEvent('meta', meta),
-            onDelta: (text) => sendEvent('delta', { text }),
-            onDone: (final) => {
-              sendEvent('done', final);
-              res.end();
+        try {
+          await converseStream(
+            {
+              messages,
+              pdfBuffer: file?.buffer,
+              pdfFilename: file ? path.basename(file.originalname) : undefined,
+              pdfSizeBytes: file?.size,
+              signal: abortController.signal,
             },
-          }
-        );
+            {
+              onMeta: (meta) => sendEvent('meta', meta),
+              onDelta: (text) => sendEvent('delta', { text }),
+              onDone: (final) => {
+                sendEvent('done', final);
+                if (!res.writableEnded) res.end();
+              },
+            }
+          );
+        } finally {
+          res.off('close', onClose);
+        }
       } catch (err) {
         const normalized = normalizeAiError(err);
+        if (normalized.code === 'ABORTED' || res.writableEnded) return;
         if (!res.headersSent) {
           res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
         } else {
@@ -418,6 +465,26 @@ async function startServer() {
     const stylesCss = typeof req.body?.stylesCss === 'string' ? req.body.stylesCss : '';
     const scriptJs = typeof req.body?.scriptJs === 'string' ? req.body.scriptJs : '';
     res.json({ previewHtml: assemblePreviewHtml(indexHtml, stylesCss, scriptJs) });
+  });
+
+  // --- Explicit 405 & 404 responses for /api/* ---
+  const postOnlyRoutes = [
+    '/api/ai/converse',
+    '/api/ai/converse/stream',
+    '/api/ai/website/preview',
+    '/api/auth/signup',
+    '/api/auth/signin',
+    '/api/auth/signout',
+    '/api/auth/password',
+  ];
+  for (const route of postOnlyRoutes) {
+    app.all(route, (_req, res) => {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      res.status(405).json({ error: 'Method Not Allowed. Use POST.' });
+    });
+  }
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
   });
 
   // --- Frontend Serving ---

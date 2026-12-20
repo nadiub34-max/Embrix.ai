@@ -1,0 +1,996 @@
+import {
+  hasConfiguredGeminiKey,
+  isWebSearchEnabled,
+  normalizeAiError,
+  type AiRuntimeEnv,
+} from './server/ai/client.ts';
+import { imageProvider } from './server/ai/providers/imageProvider.ts';
+import {
+  assemblePreviewHtml,
+  converseStream,
+  converseWithAssistant,
+  sanitizeTurns,
+  type ChatTurnInput,
+} from './server/ai/providers/textProvider.ts';
+import type { ChatMessage, UserProfile } from './src/types/ai.ts';
+
+interface AssetsFetcher {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+}
+
+interface KVNamespaceLike {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+interface ExecutionContextLike {
+  waitUntil(promise: Promise<unknown>): void;
+  passThroughOnException(): void;
+}
+
+export interface Env extends AiRuntimeEnv {
+  ASSETS: AssetsFetcher;
+  SESSION_SECRET?: string;
+  ALLOWED_ORIGINS?: string;
+  EMBRIX_KV?: KVNamespaceLike;
+}
+
+interface StoredUser {
+  id: string;
+  name: string;
+  email: string;
+  bio: string;
+  passwordHash: string;
+  passwordSalt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface StoredConversation {
+  id: string;
+  userId: string;
+  title: string;
+  saved: boolean;
+  messages: ChatMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface SessionPayload {
+  uid: string;
+  exp: number;
+}
+
+const SESSION_COOKIE = 'zyntriq_session';
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
+const PBKDF2_ITERATIONS = 100_000;
+
+let ephemeralSecret: string | null = null;
+
+function getSessionSecret(env: Env): string {
+  if (env.SESSION_SECRET && env.SESSION_SECRET.trim().length >= 16) {
+    return env.SESSION_SECRET.trim();
+  }
+  if (!ephemeralSecret) {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    ephemeralSecret = bytesToHex(bytes);
+  }
+  return ephemeralSecret;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  if (hex.length % 2 !== 0) return new Uint8Array(0);
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    const val = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    if (Number.isNaN(val)) return new Uint8Array(0);
+    out[i] = val;
+  }
+  return out;
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlToBytes(input: string): Uint8Array {
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+async function hashPassword(
+  password: string,
+  existingSalt?: string
+): Promise<{ hash: string; salt: string }> {
+  const encoder = new TextEncoder();
+  const saltBytes = existingSalt
+    ? new Uint8Array(hexToBytes(existingSalt))
+    : crypto.getRandomValues(new Uint8Array(16));
+  const saltHex = existingSalt || bytesToHex(saltBytes);
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes,
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+  return { hash: bytesToHex(new Uint8Array(bits)), salt: saltHex };
+}
+
+async function verifyPassword(password: string, hash: string, salt: string): Promise<boolean> {
+  const { hash: candidate } = await hashPassword(password, salt);
+  return constantTimeEqual(hexToBytes(candidate), hexToBytes(hash));
+}
+
+async function hmacSign(data: string, secret: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(data));
+  return bytesToBase64Url(new Uint8Array(sig));
+}
+
+async function signSessionToken(userId: string, env: Env): Promise<string> {
+  const payload: SessionPayload = {
+    uid: userId,
+    exp: Date.now() + SESSION_TTL_MS,
+  };
+  const encoded = bytesToBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
+  const sig = await hmacSign(encoded, getSessionSecret(env));
+  return `${encoded}.${sig}`;
+}
+
+async function verifySessionToken(token: string, env: Env): Promise<SessionPayload | null> {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+
+  const expectedSig = await hmacSign(encoded, getSessionSecret(env));
+  const encoder = new TextEncoder();
+  if (!constantTimeEqual(encoder.encode(sig), encoder.encode(expectedSig))) {
+    return null;
+  }
+
+  try {
+    const json = new TextDecoder().decode(base64UrlToBytes(encoded));
+    const parsed = JSON.parse(json) as SessionPayload;
+    if (!parsed.uid || typeof parsed.exp !== 'number' || parsed.exp < Date.now()) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function parseCookies(cookieHeader: string | null): Record<string, string> {
+  if (!cookieHeader) return {};
+  const result: Record<string, string> = {};
+  for (const part of cookieHeader.split(';')) {
+    const eqIndex = part.indexOf('=');
+    if (eqIndex === -1) continue;
+    const key = part.slice(0, eqIndex).trim();
+    const val = part.slice(eqIndex + 1).trim();
+    if (key) {
+      try {
+        result[key] = decodeURIComponent(val);
+      } catch {
+        result[key] = val;
+      }
+    }
+  }
+  return result;
+}
+
+function sessionCookieHeader(token: string): string {
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${Math.floor(
+    SESSION_TTL_MS / 1000
+  )}; HttpOnly; Secure; SameSite=None; Partitioned`;
+}
+
+function clearSessionCookieHeader(): string {
+  return `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`;
+}
+
+function toPublicUser(user: StoredUser): UserProfile {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    bio: user.bio,
+    createdAt: user.createdAt,
+  };
+}
+
+function getAllowedOrigins(env: Env): string[] {
+  if (!env.ALLOWED_ORIGINS) return [];
+  return env.ALLOWED_ORIGINS.split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+function isAllowedOrigin(origin: string, requestUrl: URL, env: Env): boolean {
+  const normalized = origin.replace(/\/+$/, '');
+  if (normalized === requestUrl.origin) return true;
+  return getAllowedOrigins(env).includes(normalized);
+}
+
+function buildCorsHeaders(request: Request, env: Env): Headers {
+  const headers = new Headers();
+  const origin = request.headers.get('Origin');
+  const requestUrl = new URL(request.url);
+
+  if (origin && isAllowedOrigin(origin, requestUrl, env)) {
+    headers.set('Access-Control-Allow-Origin', origin);
+    headers.set('Access-Control-Allow-Credentials', 'true');
+    headers.set('Vary', 'Origin');
+  }
+
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+  headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  headers.set('Access-Control-Max-Age', '86400');
+  return headers;
+}
+
+function jsonResponse(
+  data: unknown,
+  status: number,
+  corsHeaders: Headers,
+  extraHeaders?: Record<string, string>
+): Response {
+  const headers = new Headers(corsHeaders);
+  headers.set('Content-Type', 'application/json; charset=utf-8');
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      headers.set(k, v);
+    }
+  }
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function methodNotAllowed(allowed: string[], corsHeaders: Headers): Response {
+  const allowValue = Array.from(new Set([...allowed, 'OPTIONS'])).join(', ');
+  return jsonResponse(
+    { error: `Method Not Allowed. Use ${allowed.join(' or ')}.` },
+    405,
+    corsHeaders,
+    { Allow: allowValue }
+  );
+}
+
+function verifyCsrfOnCookieMutation(request: Request, env: Env): boolean {
+  const method = request.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return true;
+  }
+  const xRequestedWith = request.headers.get('X-Requested-With');
+  if (xRequestedWith === 'EMBRIX' || xRequestedWith === 'ZYNTRIQ') {
+    return true;
+  }
+  const origin = request.headers.get('Origin');
+  if (!origin) return false;
+  return isAllowedOrigin(origin, new URL(request.url), env);
+}
+
+function sanitizeFilename(name: string): string {
+  const base = name.split(/[/\\]/).pop() || 'document.pdf';
+  return base.trim().slice(0, 120) || 'document.pdf';
+}
+
+function isPdfMagicBytes(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 5) return false;
+  return (
+    bytes[0] === 0x25 && // %
+    bytes[1] === 0x50 && // P
+    bytes[2] === 0x44 && // D
+    bytes[3] === 0x46 && // F
+    bytes[4] === 0x2d // -
+  );
+}
+
+function normalizeMessages(raw: unknown): ChatTurnInput[] {
+  return sanitizeTurns(raw);
+}
+
+async function parseConversePayload(request: Request): Promise<
+  | {
+      ok: true;
+      messages: ChatTurnInput[];
+      pdfBytes?: Uint8Array;
+      pdfFilename?: string;
+      pdfSizeBytes?: number;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const contentType = (request.headers.get('content-type') || '').toLowerCase();
+
+  if (contentType.includes('multipart/form-data')) {
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return { ok: false, status: 400, error: 'Invalid multipart form upload.' };
+    }
+
+    const rawMessages = formData.get('messages');
+    let parsedMessages: unknown = [];
+    if (typeof rawMessages === 'string' && rawMessages.trim()) {
+      try {
+        parsedMessages = JSON.parse(rawMessages);
+      } catch {
+        return { ok: false, status: 400, error: 'Invalid messages payload.' };
+      }
+    }
+    const messages = normalizeMessages(parsedMessages);
+
+    const fileEntry = formData.get('file');
+    let pdfBytes: Uint8Array | undefined;
+    let pdfFilename: string | undefined;
+    let pdfSizeBytes: number | undefined;
+
+    if (fileEntry && typeof fileEntry !== 'string') {
+      const file = fileEntry as File;
+      const lowerName = (file.name || '').toLowerCase();
+      if (file.type !== 'application/pdf' && !lowerName.endsWith('.pdf')) {
+        return { ok: false, status: 400, error: 'Only PDF files (.pdf) are supported.' };
+      }
+      if (file.size > MAX_PDF_BYTES) {
+        return { ok: false, status: 400, error: 'PDF file must be 10 MB or smaller.' };
+      }
+      pdfBytes = new Uint8Array(await file.arrayBuffer());
+      if (pdfBytes.byteLength > MAX_PDF_BYTES) {
+        return { ok: false, status: 400, error: 'PDF file must be 10 MB or smaller.' };
+      }
+      if (!isPdfMagicBytes(pdfBytes)) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'The uploaded file does not appear to be a valid PDF document.',
+        };
+      }
+      pdfFilename = sanitizeFilename(file.name);
+      pdfSizeBytes = file.size;
+    }
+
+    const hasUserContent = messages.some((m) => m.role === 'user' && m.content.trim().length > 0);
+    if (!hasUserContent && !pdfBytes) {
+      return { ok: false, status: 400, error: 'Please enter a message or attach a PDF file.' };
+    }
+
+    return { ok: true, messages, pdfBytes, pdfFilename, pdfSizeBytes };
+  }
+
+  let body: { messages?: unknown };
+  try {
+    body = (await request.json()) as { messages?: unknown };
+  } catch {
+    return { ok: false, status: 400, error: 'Invalid JSON request body.' };
+  }
+
+  const messages = normalizeMessages(body?.messages);
+  const hasUserContent = messages.some((m) => m.role === 'user' && m.content.trim().length > 0);
+  if (!hasUserContent) {
+    return { ok: false, status: 400, error: 'Please enter a message or attach a PDF file.' };
+  }
+
+  return { ok: true, messages };
+}
+
+// --- Optional KV Storage Helpers (for accounts & cloud chat history on Workers) ---
+async function kvGetUserById(kv: KVNamespaceLike, id: string): Promise<StoredUser | null> {
+  const raw = await kv.get(`user:id:${id}`);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as StoredUser;
+  } catch {
+    return null;
+  }
+}
+
+async function kvGetUserByEmail(kv: KVNamespaceLike, email: string): Promise<StoredUser | null> {
+  const id = await kv.get(`user:email:${email.trim().toLowerCase()}`);
+  if (!id) return null;
+  return kvGetUserById(kv, id);
+}
+
+async function kvSaveUser(kv: KVNamespaceLike, user: StoredUser): Promise<void> {
+  await kv.put(`user:id:${user.id}`, JSON.stringify(user));
+  await kv.put(`user:email:${user.email.trim().toLowerCase()}`, user.id);
+}
+
+async function kvListConversations(
+  kv: KVNamespaceLike,
+  userId: string
+): Promise<StoredConversation[]> {
+  const raw = await kv.get(`convs:user:${userId}`);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as StoredConversation[]).sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function kvSaveConversations(
+  kv: KVNamespaceLike,
+  userId: string,
+  conversations: StoredConversation[]
+): Promise<void> {
+  await kv.put(`convs:user:${userId}`, JSON.stringify(conversations));
+}
+
+async function extractAuthUser(request: Request, env: Env): Promise<StoredUser | null> {
+  if (!env.EMBRIX_KV) return null;
+
+  const authHeader = request.headers.get('Authorization');
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    const payload = await verifySessionToken(token, env);
+    if (payload) {
+      return kvGetUserById(env.EMBRIX_KV, payload.uid);
+    }
+  }
+
+  const cookies = parseCookies(request.headers.get('Cookie'));
+  const cookieToken = cookies[SESSION_COOKIE];
+  if (cookieToken) {
+    if (!verifyCsrfOnCookieMutation(request, env)) {
+      return null;
+    }
+    const payload = await verifySessionToken(cookieToken, env);
+    if (payload) {
+      return kvGetUserById(env.EMBRIX_KV, payload.uid);
+    }
+  }
+
+  return null;
+}
+
+async function handleApiRequest(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const method = request.method.toUpperCase();
+  const corsHeaders = buildCorsHeaders(request, env);
+
+  // Normalize trailing slashes on /api/* (e.g. /api/ai/converse/stream/ -> /api/ai/converse/stream)
+  const pathname = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
+
+  if (method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+
+  // --- Health & Capabilities ---
+  if (pathname === '/api/health') {
+    if (method !== 'GET' && method !== 'HEAD') {
+      return methodNotAllowed(['GET', 'HEAD'], corsHeaders);
+    }
+    const hasGeminiKey = hasConfiguredGeminiKey(env);
+    return jsonResponse(
+      {
+        ok: true,
+        runtime: 'cloudflare-workers',
+        capabilities: {
+          chat: hasGeminiKey,
+          router: hasGeminiKey,
+          website: hasGeminiKey,
+          code: hasGeminiKey,
+          writer: hasGeminiKey,
+          pdf: hasGeminiKey,
+          image: imageProvider.isConnected(env),
+          webSearch: isWebSearchEnabled(env),
+        },
+        storage: {
+          accounts: Boolean(env.EMBRIX_KV),
+        },
+      },
+      200,
+      corsHeaders
+    );
+  }
+
+  // --- Unified Conversational AI Endpoint (Non-Streaming) ---
+  if (pathname === '/api/ai/converse') {
+    if (method !== 'POST') {
+      return methodNotAllowed(['POST'], corsHeaders);
+    }
+    const parsed = await parseConversePayload(request);
+    if (!parsed.ok) {
+      return jsonResponse({ error: parsed.error }, parsed.status, corsHeaders);
+    }
+    try {
+      const result = await converseWithAssistant({
+        messages: parsed.messages,
+        pdfBuffer: parsed.pdfBytes,
+        pdfFilename: parsed.pdfFilename,
+        pdfSizeBytes: parsed.pdfSizeBytes,
+        env,
+        signal: request.signal,
+      });
+      return jsonResponse(result, 200, corsHeaders);
+    } catch (err) {
+      const normalized = normalizeAiError(err);
+      return jsonResponse(
+        { error: normalized.message, code: normalized.code },
+        normalized.status,
+        corsHeaders
+      );
+    }
+  }
+
+  // --- Unified Conversational AI Endpoint (SSE Streaming) ---
+  if (pathname === '/api/ai/converse/stream') {
+    if (method !== 'POST') {
+      return methodNotAllowed(['POST'], corsHeaders);
+    }
+    const parsed = await parseConversePayload(request);
+    if (!parsed.ok) {
+      return jsonResponse({ error: parsed.error }, parsed.status, corsHeaders);
+    }
+
+    if (!hasConfiguredGeminiKey(env)) {
+      return jsonResponse(
+        {
+          error:
+            'AI service is not configured yet. Set GEMINI_API_KEY as a Cloudflare Worker secret.',
+          code: 'AI_NOT_CONFIGURED',
+        },
+        503,
+        corsHeaders
+      );
+    }
+
+    const encoder = new TextEncoder();
+    const abortController = new AbortController();
+    const onRequestAbort = () => abortController.abort();
+    request.signal.addEventListener('abort', onRequestAbort, { once: true });
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const sendEvent = (event: string, data: unknown) => {
+          if (abortController.signal.aborted) return;
+          try {
+            controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+          } catch {
+            abortController.abort();
+          }
+        };
+
+        try {
+          await converseStream(
+            {
+              messages: parsed.messages,
+              pdfBuffer: parsed.pdfBytes,
+              pdfFilename: parsed.pdfFilename,
+              pdfSizeBytes: parsed.pdfSizeBytes,
+              env,
+              signal: abortController.signal,
+            },
+            {
+              onMeta: (meta) => sendEvent('meta', meta),
+              onDelta: (text) => sendEvent('delta', { text }),
+              onDone: (final) => {
+                sendEvent('done', final);
+              },
+            }
+          );
+        } catch (err) {
+          const normalized = normalizeAiError(err);
+          if (normalized.code !== 'ABORTED') {
+            sendEvent('error', { error: normalized.message, code: normalized.code });
+          }
+        } finally {
+          request.signal.removeEventListener('abort', onRequestAbort);
+          try {
+            controller.close();
+          } catch {
+            // Stream may already be closed if client disconnected.
+          }
+        }
+      },
+      cancel() {
+        abortController.abort();
+        request.signal.removeEventListener('abort', onRequestAbort);
+      },
+    });
+
+    const headers = new Headers(corsHeaders);
+    headers.set('Content-Type', 'text/event-stream; charset=utf-8');
+    headers.set('Cache-Control', 'no-cache, no-transform');
+    headers.set('X-Accel-Buffering', 'no');
+    return new Response(stream, { status: 200, headers });
+  }
+
+  // --- Website Preview Assembler ---
+  if (pathname === '/api/ai/website/preview') {
+    if (method !== 'POST') {
+      return methodNotAllowed(['POST'], corsHeaders);
+    }
+    let body: { indexHtml?: unknown; stylesCss?: unknown; scriptJs?: unknown };
+    try {
+      body = (await request.json()) as {
+        indexHtml?: unknown;
+        stylesCss?: unknown;
+        scriptJs?: unknown;
+      };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON request body.' }, 400, corsHeaders);
+    }
+    const indexHtml = typeof body?.indexHtml === 'string' ? body.indexHtml : '';
+    const stylesCss = typeof body?.stylesCss === 'string' ? body.stylesCss : '';
+    const scriptJs = typeof body?.scriptJs === 'string' ? body.scriptJs : '';
+    return jsonResponse(
+      { previewHtml: assemblePreviewHtml(indexHtml, stylesCss, scriptJs) },
+      200,
+      corsHeaders
+    );
+  }
+
+  // --- Authentication & Profile ---
+  if (pathname === '/api/auth/me') {
+    if (method !== 'GET' && method !== 'HEAD') {
+      return methodNotAllowed(['GET', 'HEAD'], corsHeaders);
+    }
+    const user = await extractAuthUser(request, env);
+    return jsonResponse({ user: user ? toPublicUser(user) : null }, 200, corsHeaders);
+  }
+
+  if (pathname === '/api/auth/signout') {
+    if (method !== 'POST') {
+      return methodNotAllowed(['POST'], corsHeaders);
+    }
+    if (!verifyCsrfOnCookieMutation(request, env)) {
+      return jsonResponse({ error: 'Invalid request origin.' }, 403, corsHeaders);
+    }
+    return jsonResponse({ ok: true }, 200, corsHeaders, {
+      'Set-Cookie': clearSessionCookieHeader(),
+    });
+  }
+
+  if (pathname === '/api/auth/signup') {
+    if (method !== 'POST') {
+      return methodNotAllowed(['POST'], corsHeaders);
+    }
+    if (!env.EMBRIX_KV) {
+      return jsonResponse(
+        {
+          error:
+            'Cloud accounts on Cloudflare Workers require binding a KV namespace named EMBRIX_KV. Guest chat continues to work locally in your browser.',
+        },
+        503,
+        corsHeaders
+      );
+    }
+    let body: { name?: unknown; email?: unknown; password?: unknown };
+    try {
+      body = (await request.json()) as { name?: unknown; email?: unknown; password?: unknown };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON request body.' }, 400, corsHeaders);
+    }
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+
+    if (name.length < 2 || name.length > 60) {
+      return jsonResponse({ error: 'Name must be between 2 and 60 characters.' }, 400, corsHeaders);
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return jsonResponse({ error: 'Please enter a valid email address.' }, 400, corsHeaders);
+    }
+    if (password.length < 6 || password.length > 128) {
+      return jsonResponse({ error: 'Password must be at least 6 characters.' }, 400, corsHeaders);
+    }
+
+    if (await kvGetUserByEmail(env.EMBRIX_KV, email)) {
+      return jsonResponse({ error: 'An account with this email already exists.' }, 409, corsHeaders);
+    }
+
+    const { hash, salt } = await hashPassword(password);
+    const now = new Date().toISOString();
+    const user: StoredUser = {
+      id: crypto.randomUUID(),
+      name,
+      email,
+      bio: '',
+      passwordHash: hash,
+      passwordSalt: salt,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await kvSaveUser(env.EMBRIX_KV, user);
+    const token = await signSessionToken(user.id, env);
+    return jsonResponse({ user: toPublicUser(user), token }, 201, corsHeaders, {
+      'Set-Cookie': sessionCookieHeader(token),
+    });
+  }
+
+  if (pathname === '/api/auth/signin') {
+    if (method !== 'POST') {
+      return methodNotAllowed(['POST'], corsHeaders);
+    }
+    if (!env.EMBRIX_KV) {
+      return jsonResponse(
+        {
+          error:
+            'Cloud accounts on Cloudflare Workers require binding a KV namespace named EMBRIX_KV. Guest chat continues to work locally in your browser.',
+        },
+        503,
+        corsHeaders
+      );
+    }
+    let body: { email?: unknown; password?: unknown };
+    try {
+      body = (await request.json()) as { email?: unknown; password?: unknown };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON request body.' }, 400, corsHeaders);
+    }
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+    if (!email || !password) {
+      return jsonResponse({ error: 'Email and password are required.' }, 400, corsHeaders);
+    }
+    const user = await kvGetUserByEmail(env.EMBRIX_KV, email);
+    if (!user || !(await verifyPassword(password, user.passwordHash, user.passwordSalt))) {
+      return jsonResponse({ error: 'Invalid email or password.' }, 401, corsHeaders);
+    }
+    const token = await signSessionToken(user.id, env);
+    return jsonResponse({ user: toPublicUser(user), token }, 200, corsHeaders, {
+      'Set-Cookie': sessionCookieHeader(token),
+    });
+  }
+
+  if (pathname === '/api/auth/profile') {
+    if (method !== 'PATCH') {
+      return methodNotAllowed(['PATCH'], corsHeaders);
+    }
+    const user = await extractAuthUser(request, env);
+    if (!user || !env.EMBRIX_KV) {
+      return jsonResponse(
+        { error: 'Please sign in to access your saved creations and profile.' },
+        401,
+        corsHeaders
+      );
+    }
+    let body: { name?: unknown; bio?: unknown };
+    try {
+      body = (await request.json()) as { name?: unknown; bio?: unknown };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON request body.' }, 400, corsHeaders);
+    }
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    const bio = typeof body?.bio === 'string' ? body.bio.trim().slice(0, 240) : '';
+    if (name.length < 2 || name.length > 60) {
+      return jsonResponse({ error: 'Name must be between 2 and 60 characters.' }, 400, corsHeaders);
+    }
+    const updated: StoredUser = {
+      ...user,
+      name,
+      bio,
+      updatedAt: new Date().toISOString(),
+    };
+    await kvSaveUser(env.EMBRIX_KV, updated);
+    return jsonResponse({ user: toPublicUser(updated) }, 200, corsHeaders);
+  }
+
+  if (pathname === '/api/auth/password') {
+    if (method !== 'POST') {
+      return methodNotAllowed(['POST'], corsHeaders);
+    }
+    const user = await extractAuthUser(request, env);
+    if (!user || !env.EMBRIX_KV) {
+      return jsonResponse(
+        { error: 'Please sign in to access your saved creations and profile.' },
+        401,
+        corsHeaders
+      );
+    }
+    let body: { currentPassword?: unknown; newPassword?: unknown };
+    try {
+      body = (await request.json()) as { currentPassword?: unknown; newPassword?: unknown };
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON request body.' }, 400, corsHeaders);
+    }
+    const currentPassword = typeof body?.currentPassword === 'string' ? body.currentPassword : '';
+    const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
+    if (!(await verifyPassword(currentPassword, user.passwordHash, user.passwordSalt))) {
+      return jsonResponse({ error: 'Current password is incorrect.' }, 401, corsHeaders);
+    }
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      return jsonResponse({ error: 'New password must be at least 6 characters.' }, 400, corsHeaders);
+    }
+    const { hash, salt } = await hashPassword(newPassword);
+    const updated: StoredUser = {
+      ...user,
+      passwordHash: hash,
+      passwordSalt: salt,
+      updatedAt: new Date().toISOString(),
+    };
+    await kvSaveUser(env.EMBRIX_KV, updated);
+    return jsonResponse({ ok: true }, 200, corsHeaders);
+  }
+
+  // --- Persistent Conversations (optional KV) ---
+  if (pathname === '/api/conversations') {
+    if (method !== 'GET' && method !== 'POST') {
+      return methodNotAllowed(['GET', 'POST'], corsHeaders);
+    }
+    const user = await extractAuthUser(request, env);
+    if (!user || !env.EMBRIX_KV) {
+      return jsonResponse(
+        { error: 'Please sign in to access your saved creations and profile.' },
+        401,
+        corsHeaders
+      );
+    }
+
+    if (method === 'GET') {
+      const conversations = await kvListConversations(env.EMBRIX_KV, user.id);
+      return jsonResponse({ conversations }, 200, corsHeaders);
+    }
+
+    let body: {
+      id?: unknown;
+      title?: unknown;
+      saved?: unknown;
+      messages?: unknown;
+      createdAt?: unknown;
+    };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON request body.' }, 400, corsHeaders);
+    }
+
+    const id =
+      typeof body?.id === 'string' && body.id.trim() ? body.id.trim() : crypto.randomUUID();
+    const title =
+      typeof body?.title === 'string' && body.title.trim()
+        ? body.title.trim().slice(0, 120)
+        : 'New Chat';
+    const saved = Boolean(body?.saved);
+    const messages = Array.isArray(body?.messages) ? (body.messages as ChatMessage[]) : [];
+    const createdAt =
+      typeof body?.createdAt === 'string' ? body.createdAt : new Date().toISOString();
+    const conversation: StoredConversation = {
+      id,
+      userId: user.id,
+      title,
+      saved,
+      messages,
+      createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const existing = await kvListConversations(env.EMBRIX_KV, user.id);
+    const idx = existing.findIndex((c) => c.id === id && c.userId === user.id);
+    if (idx >= 0) {
+      existing[idx] = conversation;
+    } else {
+      existing.unshift(conversation);
+    }
+    await kvSaveConversations(env.EMBRIX_KV, user.id, existing);
+    return jsonResponse({ conversation }, 201, corsHeaders);
+  }
+
+  if (pathname.startsWith('/api/conversations/')) {
+    if (method !== 'PATCH' && method !== 'DELETE') {
+      return methodNotAllowed(['PATCH', 'DELETE'], corsHeaders);
+    }
+    const user = await extractAuthUser(request, env);
+    if (!user || !env.EMBRIX_KV) {
+      return jsonResponse(
+        { error: 'Please sign in to access your saved creations and profile.' },
+        401,
+        corsHeaders
+      );
+    }
+    const rawId = pathname.slice('/api/conversations/'.length);
+    let convId = rawId;
+    try {
+      convId = decodeURIComponent(rawId);
+    } catch {
+      return jsonResponse({ error: 'Invalid conversation ID.' }, 400, corsHeaders);
+    }
+    if (!convId || convId.includes('/')) {
+      return jsonResponse({ error: 'Conversation not found.' }, 404, corsHeaders);
+    }
+
+    const existing = await kvListConversations(env.EMBRIX_KV, user.id);
+    if (method === 'DELETE') {
+      const next = existing.filter((c) => !(c.id === convId && c.userId === user.id));
+      if (next.length === existing.length) {
+        return jsonResponse({ error: 'Conversation not found.' }, 404, corsHeaders);
+      }
+      await kvSaveConversations(env.EMBRIX_KV, user.id, next);
+      return jsonResponse({ ok: true }, 200, corsHeaders);
+    }
+
+    let body: { title?: unknown; saved?: unknown; messages?: unknown };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON request body.' }, 400, corsHeaders);
+    }
+    const idx = existing.findIndex((c) => c.id === convId && c.userId === user.id);
+    if (idx === -1) {
+      return jsonResponse({ error: 'Conversation not found.' }, 404, corsHeaders);
+    }
+    const updated: StoredConversation = {
+      ...existing[idx],
+      updatedAt: new Date().toISOString(),
+    };
+    if (typeof body?.title === 'string' && body.title.trim()) {
+      updated.title = body.title.trim().slice(0, 120);
+    }
+    if (typeof body?.saved === 'boolean') {
+      updated.saved = body.saved;
+    }
+    if (Array.isArray(body?.messages)) {
+      updated.messages = body.messages as ChatMessage[];
+    }
+    existing[idx] = updated;
+    await kvSaveConversations(env.EMBRIX_KV, user.id, existing);
+    return jsonResponse({ conversation: updated }, 200, corsHeaders);
+  }
+
+  return jsonResponse({ error: 'API route not found.' }, 404, corsHeaders);
+}
+
+export default {
+  async fetch(request: Request, env: Env, _ctx: ExecutionContextLike): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+      return handleApiRequest(request, env);
+    }
+    return env.ASSETS.fetch(request);
+  },
+};

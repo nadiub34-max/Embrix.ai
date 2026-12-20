@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { readEnvValue, type AiRuntimeEnv } from '../client.ts';
 import type { ImageArtifact } from '../../../src/types/ai.ts';
 
 export interface ImageGenerationRequest {
@@ -9,27 +10,26 @@ export interface ImageGenerationRequest {
 
 export interface AiImageProvider {
   readonly id: string;
-  isConnected(): boolean;
-  generate(request: ImageGenerationRequest): Promise<ImageArtifact>;
+  isConnected(env?: AiRuntimeEnv): boolean;
+  generate(request: ImageGenerationRequest, env?: AiRuntimeEnv): Promise<ImageArtifact>;
 }
 
 class GeminiImageProvider implements AiImageProvider {
   readonly id = 'gemini-image';
 
-  isConnected(): boolean {
-    const paidKey = process.env.PAID_GEMINI_API_KEY?.trim();
-    const explicitEnabled = process.env.IMAGE_GEN_ENABLED === 'true';
-    const hasBaseKey =
-      Boolean(process.env.GEMINI_API_KEY?.trim()) &&
-      process.env.GEMINI_API_KEY?.trim() !== 'MY_GEMINI_API_KEY';
+  isConnected(env?: AiRuntimeEnv): boolean {
+    const paidKey = readEnvValue('PAID_GEMINI_API_KEY', env);
+    const explicitEnabled = readEnvValue('IMAGE_GEN_ENABLED', env) === 'true';
+    const baseKey = readEnvValue('GEMINI_API_KEY', env);
+    const hasBaseKey = Boolean(baseKey && baseKey !== 'MY_GEMINI_API_KEY');
     return Boolean(paidKey || (explicitEnabled && hasBaseKey));
   }
 
-  async generate(request: ImageGenerationRequest): Promise<ImageArtifact> {
+  async generate(request: ImageGenerationRequest, env?: AiRuntimeEnv): Promise<ImageArtifact> {
     const style = request.style || 'Natural';
     const aspectRatio = request.aspectRatio || '1:1';
 
-    if (!this.isConnected()) {
+    if (!this.isConnected(env)) {
       return {
         connected: false,
         prompt: request.prompt,
@@ -40,7 +40,11 @@ class GeminiImageProvider implements AiImageProvider {
       };
     }
 
-    const apiKey = (process.env.PAID_GEMINI_API_KEY || process.env.GEMINI_API_KEY)!.trim();
+    const apiKey = (
+      readEnvValue('PAID_GEMINI_API_KEY', env) ||
+      readEnvValue('GEMINI_API_KEY', env) ||
+      ''
+    ).trim();
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: {

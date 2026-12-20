@@ -14,7 +14,7 @@ export function setAuthToken(token: string | null) {
 
 function buildHeaders(extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = {
-    'X-Requested-With': 'ZYNTRIQ',
+    'X-Requested-With': 'EMBRIX',
     ...extra,
   };
   if (inMemoryAuthToken) {
@@ -157,9 +157,11 @@ export async function streamConversationTurn(
     pdfFile?: File | null;
   },
   callbacks: {
+    onMeta?: (meta: { routedTool: string; suggestedTitle: string }) => void;
     onDelta: (chunk: string) => void;
     onDone: (result: ConverseResponse) => void;
-  }
+  },
+  options?: { signal?: AbortSignal }
 ): Promise<void> {
   const isFormData = Boolean(input.pdfFile);
   let body: BodyInit;
@@ -172,12 +174,21 @@ export async function streamConversationTurn(
     body = JSON.stringify({ messages: input.messages });
   }
 
-  const response = await fetch('/api/ai/converse/stream', {
-    method: 'POST',
-    credentials: 'include',
-    headers: buildHeaders(isFormData ? undefined : { 'Content-Type': 'application/json' }),
-    body,
-  });
+  let response: Response;
+  try {
+    response = await fetch('/api/ai/converse/stream', {
+      method: 'POST',
+      credentials: 'include',
+      headers: buildHeaders(isFormData ? undefined : { 'Content-Type': 'application/json' }),
+      body,
+      signal: options?.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new Error('Network error. Please check your internet connection and try again.');
+  }
 
   if (!response.ok) {
     const errData = await response.json().catch(() => ({}));
@@ -195,40 +206,60 @@ export async function streamConversationTurn(
   let buffer = '';
   let receivedDone = false;
 
+  const processEventBlock = (rawEvent: string) => {
+    let eventType = 'message';
+    let dataStr = '';
+    for (const line of rawEvent.split('\n')) {
+      if (line.startsWith('event:')) {
+        eventType = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataStr += line.slice(5).trim();
+      }
+    }
+
+    if (!dataStr) return;
+
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(dataStr) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    if (eventType === 'meta') {
+      if (typeof parsed.routedTool === 'string' && typeof parsed.suggestedTitle === 'string') {
+        callbacks.onMeta?.({
+          routedTool: parsed.routedTool,
+          suggestedTitle: parsed.suggestedTitle,
+        });
+      }
+    } else if (eventType === 'delta' && typeof parsed.text === 'string') {
+      callbacks.onDelta(parsed.text);
+    } else if (eventType === 'done') {
+      receivedDone = true;
+      callbacks.onDone(parsed as unknown as ConverseResponse);
+    } else if (eventType === 'error') {
+      throw new Error(typeof parsed.error === 'string' ? parsed.error : 'AI response error.');
+    }
+  };
+
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
 
     let boundary = buffer.indexOf('\n\n');
     while (boundary !== -1) {
       const rawEvent = buffer.slice(0, boundary);
       buffer = buffer.slice(boundary + 2);
-
-      let eventType = 'message';
-      let dataStr = '';
-      for (const line of rawEvent.split('\n')) {
-        if (line.startsWith('event:')) {
-          eventType = line.slice(6).trim();
-        } else if (line.startsWith('data:')) {
-          dataStr += line.slice(5).trim();
-        }
-      }
-
-      if (dataStr) {
-        const parsed = JSON.parse(dataStr);
-        if (eventType === 'delta' && typeof parsed.text === 'string') {
-          callbacks.onDelta(parsed.text);
-        } else if (eventType === 'done') {
-          receivedDone = true;
-          callbacks.onDone(parsed as ConverseResponse);
-        } else if (eventType === 'error') {
-          throw new Error(parsed.error || 'AI response error.');
-        }
-      }
-
+      processEventBlock(rawEvent);
       boundary = buffer.indexOf('\n\n');
     }
+  }
+
+  buffer += decoder.decode().replace(/\r\n/g, '\n');
+  if (buffer.trim()) {
+    processEventBlock(buffer);
   }
 
   if (!receivedDone) {

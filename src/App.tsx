@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
 import { ChatArea } from './components/ChatArea';
 import { SettingsModal } from './components/SettingsModal';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, type WorkspaceView } from './components/Sidebar';
 import {
   deleteConversationApi,
   fetchCurrentUser,
@@ -22,6 +22,8 @@ import type {
   UserProfile,
 } from './types/ai';
 
+const THEME_STORAGE_KEY = 'embrix_theme';
+
 const DEFAULT_CAPABILITIES: ToolCapabilityStatus = {
   chat: true,
   router: true,
@@ -36,10 +38,23 @@ function createFreshDraftId(): string {
   return `chat_${crypto.randomUUID()}`;
 }
 
+function getInitialTheme(): 'dark' | 'light' {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'dark';
+}
+
 export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [capabilities, setCapabilities] = useState<ToolCapabilityStatus>(DEFAULT_CAPABILITIES);
   const [conversations, setConversations] = useState<Conversation[]>(() => loadLocalConversations());
+
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => getInitialTheme());
+  const [activeView, setActiveView] = useState<WorkspaceView>('chat');
 
   // Every new chat gets a unique ID right away; switching or clicking New Chat creates a fresh ID
   const [activeConversationId, setActiveConversationId] = useState<string>(() =>
@@ -58,6 +73,27 @@ export default function App() {
   conversationsRef.current = conversations;
   const userRef = useRef<UserProfile | null>(user);
   userRef.current = user;
+  const inFlightRef = useRef<Set<string>>(new Set());
+  const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
+
+  // Keep <html> class, theme-color meta, and localStorage in sync with theme toggle
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore storage errors
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#050811' : '#ffffff');
+    }
+  }, [theme]);
 
   const activeConversation =
     conversations.find((c) => c.id === activeConversationId) || null;
@@ -106,13 +142,19 @@ export default function App() {
     []
   );
 
+  const handleToggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
   const handleNewChat = () => {
     setChatError(null);
+    setActiveView('chat');
     setActiveConversationId(createFreshDraftId());
   };
 
   const handleSelectConversation = (id: string) => {
     setChatError(null);
+    setActiveView('chat');
     setActiveConversationId(id);
   };
 
@@ -124,17 +166,61 @@ export default function App() {
     }
   };
 
+  const handleStopGenerating = useCallback(() => {
+    const controller = abortControllersRef.current.get(activeConversationId);
+    if (controller) {
+      controller.abort();
+    }
+  }, [activeConversationId]);
+
   const runAssistantForThread = async (
     targetConvId: string,
     updatedConv: Conversation,
     pdfFile?: File | null
   ) => {
+    // Synchronous guard prevents duplicate requests from rapid double-taps / Enter presses
+    if (inFlightRef.current.has(targetConvId)) return;
+    inFlightRef.current.add(targetConvId);
+
+    const abortController = new AbortController();
+    abortControllersRef.current.set(targetConvId, abortController);
+
     setLoadingChatId(targetConvId);
     setChatError(null);
 
     const streamingMsgId = crypto.randomUUID();
     let streamedText = '';
     let addedStreamBubble = false;
+    let liveTitle = updatedConv.title;
+    let rafId: number | null = null;
+
+    const isDefaultTitle =
+      updatedConv.title === 'New Chat' || updatedConv.messages.length <= 1;
+
+    const flushStreamFrame = () => {
+      rafId = null;
+      const snapshot = streamedText;
+      const titleSnapshot = liveTitle;
+      addedStreamBubble = true;
+      setConversations((prev) => {
+        const current = prev.find((c) => c.id === targetConvId) || updatedConv;
+        const baseMsgs = current.messages.filter((m) => m.id !== streamingMsgId);
+        const liveMsg: ChatMessage = {
+          id: streamingMsgId,
+          role: 'assistant',
+          content: snapshot,
+          timestamp: new Date().toISOString(),
+        };
+        const nextConv: Conversation = {
+          ...current,
+          title: titleSnapshot,
+          messages: [...baseMsgs, liveMsg],
+          updatedAt: new Date().toISOString(),
+        };
+        const rest = prev.filter((c) => c.id !== targetConvId);
+        return [nextConv, ...rest];
+      });
+    };
 
     try {
       await streamConversationTurn(
@@ -146,28 +232,22 @@ export default function App() {
           pdfFile,
         },
         {
+          onMeta: (meta) => {
+            if (isDefaultTitle && meta.suggestedTitle) {
+              liveTitle = meta.suggestedTitle;
+            }
+          },
           onDelta: (chunk) => {
             streamedText += chunk;
-            const liveMsg: ChatMessage = {
-              id: streamingMsgId,
-              role: 'assistant',
-              content: streamedText,
-              timestamp: new Date().toISOString(),
-            };
-            addedStreamBubble = true;
-            setConversations((prev) => {
-              const current = prev.find((c) => c.id === targetConvId) || updatedConv;
-              const baseMsgs = current.messages.filter((m) => m.id !== streamingMsgId);
-              const nextConv: Conversation = {
-                ...current,
-                messages: [...baseMsgs, liveMsg],
-                updatedAt: new Date().toISOString(),
-              };
-              const rest = prev.filter((c) => c.id !== targetConvId);
-              return [nextConv, ...rest];
-            });
+            if (rafId === null) {
+              rafId = requestAnimationFrame(flushStreamFrame);
+            }
           },
           onDone: async (result) => {
+            if (rafId !== null) {
+              cancelAnimationFrame(rafId);
+              rafId = null;
+            }
             const latestUser = userRef.current;
             const aiMsg: ChatMessage = {
               id: streamingMsgId,
@@ -180,16 +260,12 @@ export default function App() {
               image: result.image,
             };
 
-            const isDefaultTitle =
-              updatedConv.title === 'New Chat' ||
-              updatedConv.messages.length <= 1;
-
             const finalConv: Conversation = {
               ...updatedConv,
               title:
                 isDefaultTitle && result.suggestedTitle
                   ? result.suggestedTitle
-                  : updatedConv.title,
+                  : liveTitle,
               messages: [...updatedConv.messages, aiMsg],
               updatedAt: new Date().toISOString(),
             };
@@ -203,9 +279,47 @@ export default function App() {
 
             await persistConversation(finalConv, latestUser);
           },
-        }
+        },
+        { signal: abortController.signal }
       );
     } catch (err) {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+
+      const isAborted =
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        abortController.signal.aborted;
+
+      if (isAborted) {
+        // Keep whatever partial answer already streamed cleanly
+        if (streamedText.trim()) {
+          const partialConv: Conversation = {
+            ...updatedConv,
+            title: liveTitle,
+            messages: [
+              ...updatedConv.messages,
+              {
+                id: streamingMsgId,
+                role: 'assistant',
+                content: streamedText,
+                timestamp: new Date().toISOString(),
+              },
+            ],
+            updatedAt: new Date().toISOString(),
+          };
+          setConversations((prev) => {
+            const filtered = prev.filter((c) => c.id !== targetConvId);
+            const next = [partialConv, ...filtered];
+            syncToGuestStorage(next, userRef.current);
+            return next;
+          });
+          await persistConversation(partialConv, userRef.current);
+        }
+        return;
+      }
+
       if (addedStreamBubble) {
         setConversations((prev) =>
           prev.map((c) =>
@@ -221,12 +335,17 @@ export default function App() {
           : 'Could not reach the AI service. Please check your connection and try again.'
       );
     } finally {
-      setLoadingChatId(null);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      abortControllersRef.current.delete(targetConvId);
+      inFlightRef.current.delete(targetConvId);
+      setLoadingChatId((prev) => (prev === targetConvId ? null : prev));
     }
   };
 
   const handleSendMessage = async (text: string, pdfFile?: File | null) => {
     const targetConvId = activeConversationId;
+    if (inFlightRef.current.has(targetConvId)) return;
+    setActiveView('chat');
     const existing = conversationsRef.current.find((c) => c.id === targetConvId);
     const now = new Date().toISOString();
 
@@ -271,7 +390,6 @@ export default function App() {
     const current = conversationsRef.current.find((c) => c.id === activeConversationId);
     if (!current || current.messages.length === 0 || loadingChatId) return;
 
-    // Trim trailing assistant messages back to the latest user message
     const msgs = [...current.messages];
     while (msgs.length > 0 && msgs[msgs.length - 1].role === 'assistant') {
       msgs.pop();
@@ -368,6 +486,7 @@ export default function App() {
       const res = await listConversations();
       setConversations(res.conversations);
       setActiveConversationId(createFreshDraftId());
+      setActiveView('chat');
     } catch {
       // ignore
     }
@@ -378,6 +497,7 @@ export default function App() {
     setUser(null);
     setConversations(loadLocalConversations());
     setActiveConversationId(createFreshDraftId());
+    setActiveView('chat');
     setSettingsModalOpen(false);
   };
 
@@ -385,22 +505,28 @@ export default function App() {
     setConversations([]);
     saveLocalConversations([]);
     setActiveConversationId(createFreshDraftId());
+    setActiveView('chat');
   };
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-white text-slate-900">
+    <div className="flex h-dvh w-full overflow-hidden bg-white text-slate-900 dark:bg-[#050811] dark:text-slate-100">
       <Sidebar
         conversations={conversations}
         activeConversationId={activeConversationId}
+        activeView={activeView}
         mobileOpen={mobileSidebarOpen}
         desktopOpen={desktopSidebarOpen}
+        theme={theme}
         user={user}
         onCloseMobile={() => setMobileSidebarOpen(false)}
         onNewChat={handleNewChat}
+        onOpenExplore={() => setActiveView('explore')}
+        onOpenHistoryFocus={() => setActiveView('chat')}
         onSelectConversation={handleSelectConversation}
         onRenameConversation={handleRenameConversation}
         onToggleSaveConversation={handleToggleSaveConversation}
         onDeleteConversation={handleDeleteConversation}
+        onToggleTheme={handleToggleTheme}
         onOpenSettings={() => setSettingsModalOpen(true)}
         onOpenAuth={() => setAuthModalOpen(true)}
       />
@@ -408,13 +534,16 @@ export default function App() {
       <ChatArea
         conversationId={activeConversationId}
         conversationTitle={activeConversation?.title || 'New Chat'}
+        activeView={activeView}
         messages={activeMessages}
         isLoading={loadingChatId === activeConversationId}
         error={chatError}
         onToggleSidebar={handleToggleSidebar}
         onNewChat={handleNewChat}
+        onExitExplore={() => setActiveView('chat')}
         onOpenSettings={() => setSettingsModalOpen(true)}
         onSendMessage={handleSendMessage}
+        onStopGenerating={handleStopGenerating}
         onRegenerateLast={handleRegenerateLast}
         onEditUserMessage={handleEditUserMessage}
       />
@@ -429,8 +558,10 @@ export default function App() {
         key={user?.id || 'guest'}
         open={settingsModalOpen}
         user={user}
+        theme={theme}
         capabilities={capabilities}
         onClose={() => setSettingsModalOpen(false)}
+        onToggleTheme={handleToggleTheme}
         onOpenAuth={() => setAuthModalOpen(true)}
         onProfileUpdated={(updated) => setUser(updated)}
         onSignOut={handleSignOut}

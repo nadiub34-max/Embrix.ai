@@ -113,7 +113,8 @@ export function verifyCsrfOnCookieMutation(req: Request): boolean {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
     return true;
   }
-  const hasCustomHeader = req.get('X-Requested-With') === 'ZYNTRIQ';
+  const requestedWith = req.get('X-Requested-With');
+  const hasCustomHeader = requestedWith === 'EMBRIX' || requestedWith === 'ZYNTRIQ';
   if (hasCustomHeader) return true;
 
   const origin = req.get('Origin');
