@@ -8,6 +8,7 @@ import {
   fetchCurrentUser,
   fetchHealth,
   generateImageApi,
+  isAbortError,
   listConversations,
   loadLocalConversations,
   patchConversation,
@@ -349,12 +350,9 @@ export default function App() {
         rafId = null;
       }
 
-      const isAborted =
-        (err instanceof DOMException && err.name === 'AbortError') ||
-        abortController.signal.aborted;
+      const isAborted = isAbortError(err) || abortController.signal.aborted;
 
       if (isAborted) {
-        // Keep whatever partial answer already streamed cleanly
         if (streamedText.trim()) {
           const partialConv: Conversation = {
             ...updatedConv,
@@ -381,7 +379,30 @@ export default function App() {
         return;
       }
 
-      if (addedStreamBubble) {
+      if (streamedText.trim()) {
+        // Keep partial response instead of erasing what the user already received
+        const partialConv: Conversation = {
+          ...updatedConv,
+          title: liveTitle,
+          messages: [
+            ...updatedConv.messages,
+            {
+              id: streamingMsgId,
+              role: 'assistant',
+              content: streamedText,
+              timestamp: new Date().toISOString(),
+            },
+          ],
+          updatedAt: new Date().toISOString(),
+        };
+        setConversations((prev) => {
+          const filtered = prev.filter((c) => c.id !== targetConvId);
+          const next = [partialConv, ...filtered];
+          syncToGuestStorage(next, userRef.current);
+          return next;
+        });
+        await persistConversation(partialConv, userRef.current);
+      } else if (addedStreamBubble) {
         setConversations((prev) =>
           prev.map((c) =>
             c.id === targetConvId
@@ -390,10 +411,11 @@ export default function App() {
           )
         );
       }
+
       setChatError(
-        err instanceof Error
+        err instanceof Error && err.message
           ? err.message
-          : 'Could not reach the AI service. Please check your connection and try again.'
+          : 'Could not reach the PakMind.Ai server. Please try again.'
       );
     } finally {
       if (rafId !== null) cancelAnimationFrame(rafId);
@@ -537,14 +559,12 @@ export default function App() {
       });
       await persistConversation(finalConv, userRef.current);
     } catch (err) {
-      const isAborted =
-        (err instanceof DOMException && err.name === 'AbortError') ||
-        abortController.signal.aborted;
+      const isAborted = isAbortError(err) || abortController.signal.aborted;
       if (!isAborted) {
         setChatError(
-          err instanceof Error
+          err instanceof Error && err.message
             ? err.message
-            : 'Could not reach the image generation service.'
+            : 'Could not reach the image generation service. Please try again.'
         );
       }
     } finally {

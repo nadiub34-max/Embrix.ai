@@ -283,6 +283,7 @@ function buildCorsHeaders(request: Request, env: Env): Headers {
 
   headers.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
   headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  headers.set('Access-Control-Expose-Headers', 'Allow, Content-Type');
   headers.set('Access-Control-Max-Age', '86400');
   return headers;
 }
@@ -643,14 +644,27 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
 
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        const sendEvent = (event: string, data: unknown) => {
-          if (abortController.signal.aborted) return;
+        let closed = false;
+        const safeEnqueue = (chunk: string) => {
+          if (closed || abortController.signal.aborted) return;
           try {
-            controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+            controller.enqueue(encoder.encode(chunk));
           } catch {
+            closed = true;
             abortController.abort();
           }
         };
+
+        const sendEvent = (event: string, data: unknown) => {
+          safeEnqueue(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        };
+
+        // Open stream immediately so proxies & mobile browsers do not time out while waiting for first token
+        safeEnqueue(': connected\n\n');
+
+        const heartbeat = setInterval(() => {
+          safeEnqueue(': keepalive\n\n');
+        }, 12_000);
 
         try {
           await converseStream(
@@ -671,10 +685,16 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         } catch (err) {
           const normalized = normalizeAiError(err);
           if (normalized.code !== 'ABORTED') {
-            sendEvent('error', { error: normalized.message, code: normalized.code });
+            sendEvent('error', {
+              error: normalized.message,
+              code: normalized.code,
+              status: normalized.status,
+            });
           }
         } finally {
+          clearInterval(heartbeat);
           request.signal.removeEventListener('abort', onRequestAbort);
+          closed = true;
           try {
             controller.close();
           } catch {

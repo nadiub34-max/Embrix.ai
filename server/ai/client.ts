@@ -6,7 +6,7 @@ import {
 } from '@google/genai';
 
 export const FAST_MODEL = 'gemini-3.5-flash-lite';
-export const FALLBACK_MODEL = 'gemini-3.5-flash';
+export const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 
 export interface AiRuntimeEnv {
   GEMINI_API_KEY?: string;
@@ -61,7 +61,7 @@ export function getGeminiClient(env?: AiRuntimeEnv): GoogleGenAI {
     client = new GoogleGenAI({
       apiKey,
       httpOptions: {
-        timeout: 30_000,
+        timeout: 60_000,
         headers: {
           'User-Agent': 'aistudio-build',
         },
@@ -93,43 +93,63 @@ export function normalizeAiError(err: unknown): AiServiceError {
   if (lower.includes('aborted') || lower.includes('aborterror')) {
     return new AiServiceError('Request cancelled.', 499, 'ABORTED');
   }
-  if (lower.includes('api_key_invalid') || lower.includes('permission_denied') || lower.includes('403')) {
+  if (lower.includes('unauthenticated') || lower.includes('unauthorized') || /\b401\b/.test(lower)) {
     return new AiServiceError(
-      'The AI API key could not be verified. Please check your GEMINI_API_KEY secret.',
+      'Authentication failed (HTTP 401). Please check your GEMINI_API_KEY secret on the server.',
+      401,
+      'AUTH_INVALID'
+    );
+  }
+  if (lower.includes('api_key_invalid') || lower.includes('permission_denied') || /\b403\b/.test(lower)) {
+    return new AiServiceError(
+      'API key access was denied (HTTP 403). Please verify your GEMINI_API_KEY secret and permissions.',
       403,
       'API_KEY_INVALID'
     );
   }
-  if (lower.includes('resource_exhausted') || lower.includes('429') || lower.includes('quota')) {
+  if (lower.includes('resource_exhausted') || /\b429\b/.test(lower) || lower.includes('quota') || lower.includes('rate limit')) {
     return new AiServiceError(
-      'AI usage quota was temporarily reached. Please wait a moment and try again.',
+      'AI usage quota was reached (HTTP 429). Please wait a moment and try again.',
       429,
       'QUOTA_EXCEEDED'
     );
   }
-  if (lower.includes('not_found') || lower.includes('404')) {
+  if (lower.includes('not_found') || /\b404\b/.test(lower)) {
     return new AiServiceError(
-      'The requested AI model could not be reached. Please verify model configuration.',
+      'The requested AI model could not be found (HTTP 404). Please verify model configuration.',
       404,
       'MODEL_NOT_FOUND'
     );
   }
-  if (lower.includes('503') || lower.includes('unavailable') || lower.includes('high demand')) {
+  if (/\b504\b/.test(lower) || lower.includes('deadline') || lower.includes('timeout') || lower.includes('timed out')) {
     return new AiServiceError(
-      'The AI service is currently busy. Please try again in a moment.',
-      503,
-      'AI_BUSY'
-    );
-  }
-  if (lower.includes('504') || lower.includes('deadline') || lower.includes('timeout')) {
-    return new AiServiceError(
-      'The AI request took too long to respond. Please try again.',
+      'The AI service timed out before finishing (HTTP 504). Please try again.',
       504,
       'AI_TIMEOUT'
     );
   }
+  if (/\b503\b/.test(lower) || lower.includes('unavailable') || lower.includes('high demand')) {
+    return new AiServiceError(
+      'The AI service is temporarily busy (HTTP 503). Please try again in a moment.',
+      503,
+      'AI_BUSY'
+    );
+  }
+  if (
+    lower.includes('fetch failed') ||
+    lower.includes('econnreset') ||
+    lower.includes('econnrefused') ||
+    lower.includes('enotfound') ||
+    lower.includes('socket hang up')
+  ) {
+    return new AiServiceError(
+      'The server could not reach the Gemini API (HTTP 502). Please try again shortly.',
+      502,
+      'NETWORK_UPSTREAM'
+    );
+  }
   return new AiServiceError(
-    raw || 'An unexpected error occurred while contacting the AI service.',
+    raw || 'An unexpected server error occurred (HTTP 500) while contacting the AI service.',
     500,
     'AI_REQUEST_FAILED'
   );
@@ -230,7 +250,7 @@ function buildAttempts(options: GenerationOptions): AttemptSpec[] {
     withSearch: false,
   });
 
-  // Reliable fallback model using LOW thinking (benchmarked fast & avoids flash+MINIMAL stalls)
+  // Fast reliable fallback model (benchmarked ~581ms; avoids stalling on 504 DEADLINE_EXCEEDED)
   attempts.push({
     model: FALLBACK_MODEL,
     thinkingLevel: ThinkingLevel.LOW,

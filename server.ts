@@ -486,6 +486,7 @@ async function startServer() {
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('X-Accel-Buffering', 'no');
         res.flushHeaders?.();
+        res.write(': connected\n\n');
 
         const abortController = new AbortController();
         const onClose = () => {
@@ -495,8 +496,17 @@ async function startServer() {
         };
         res.on('close', onClose);
 
+        const heartbeat = setInterval(() => {
+          if (res.writableEnded || res.destroyed || abortController.signal.aborted) return;
+          try {
+            res.write(': keepalive\n\n');
+          } catch {
+            abortController.abort();
+          }
+        }, 12_000);
+
         const sendEvent = (event: string, data: unknown) => {
-          if (res.writableEnded || abortController.signal.aborted) return;
+          if (res.writableEnded || res.destroyed || abortController.signal.aborted) return;
           res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
         };
 
@@ -517,15 +527,22 @@ async function startServer() {
             }
           );
         } finally {
+          clearInterval(heartbeat);
           res.off('close', onClose);
         }
       } catch (err) {
         const normalized = normalizeAiError(err);
-        if (normalized.code === 'ABORTED' || res.writableEnded) return;
+        if (normalized.code === 'ABORTED' || res.writableEnded || res.destroyed) return;
         if (!res.headersSent) {
           res.status(normalized.status).json({ error: normalized.message, code: normalized.code });
         } else {
-          res.write(`event: error\ndata: ${JSON.stringify({ error: normalized.message })}\n\n`);
+          res.write(
+            `event: error\ndata: ${JSON.stringify({
+              error: normalized.message,
+              code: normalized.code,
+              status: normalized.status,
+            })}\n\n`
+          );
           res.end();
         }
       }
