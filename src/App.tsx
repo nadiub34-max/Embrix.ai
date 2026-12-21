@@ -145,7 +145,7 @@ export default function App() {
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#0B0D0E' : '#ffffff');
+      metaTheme.setAttribute('content', theme === 'dark' ? '#050908' : '#F4F8F6');
     }
   }, [theme]);
 
@@ -725,7 +725,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-white text-zinc-900 dark:bg-[#0B0D0E] dark:text-zinc-100">
+    <div className="flex h-dvh w-full overflow-hidden bg-[#F4F8F6] text-zinc-900 dark:bg-[#050908] dark:text-[#E6F2EE]">
       <Sidebar
         conversations={conversations}
         activeConversationId={activeConversationId}

@@ -2,6 +2,7 @@ import { useId } from 'react';
 
 export function PakMindLogo({ size = 28 }: { size?: number }) {
   const gradId = useId();
+  const ringId = useId();
   return (
     <svg
       width={size}
@@ -14,8 +15,13 @@ export function PakMindLogo({ size = 28 }: { size?: number }) {
     >
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#34D399" />
-          <stop offset="100%" stopColor="#059669" />
+          <stop offset="0%" stopColor="#1B6E5C" />
+          <stop offset="55%" stopColor="#10493D" />
+          <stop offset="100%" stopColor="#092922" />
+        </linearGradient>
+        <linearGradient id={ringId} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#66C7AE" stopOpacity="0.55" />
+          <stop offset="100%" stopColor="#1A5C4D" stopOpacity="0.2" />
         </linearGradient>
       </defs>
       <rect width="32" height="32" rx="10" fill={`url(#${gradId})`} />
@@ -25,19 +31,17 @@ export function PakMindLogo({ size = 28 }: { size?: number }) {
         width="30.5"
         height="30.5"
         rx="9.25"
-        stroke="white"
-        strokeOpacity="0.2"
-        strokeWidth="1.5"
+        stroke={`url(#${ringId})`}
+        strokeWidth="1.25"
       />
-      {/* Stylized P monogram */}
       <path
-        d="M12 22.5V9.5H17.2C19.6 9.5 21 10.9 21 13.1C21 15.3 19.6 16.7 17.2 16.7H12"
-        stroke="white"
-        strokeWidth="2.6"
+        d="M12 22.5V9.5H17.1C19.5 9.5 21 10.9 21 13.1C21 15.3 19.5 16.7 17.1 16.7H12"
+        stroke="#ECF9F5"
+        strokeWidth="2.4"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="20.5" cy="21" r="1.8" fill="white" />
+      <circle cx="20.6" cy="21" r="1.7" fill="#6ED3B9" />
     </svg>
   );
 }
@@ -59,8 +63,8 @@ export function GeminiMark({ size = 14 }: { size?: number }) {
     >
       <defs>
         <linearGradient id={gradId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#6EE7B7" />
-          <stop offset="100%" stopColor="#10B981" />
+          <stop offset="0%" stopColor="#72D0B7" />
+          <stop offset="100%" stopColor="#1D7D69" />
         </linearGradient>
       </defs>
       <path
