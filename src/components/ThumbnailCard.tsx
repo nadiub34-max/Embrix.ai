@@ -42,12 +42,12 @@ export function ThumbnailCard({ thumbnail }: ThumbnailCardProps) {
 
     // Kicker
     ctx.fillStyle = thumbnail.accentColor;
-    ctx.font = '700 30px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
+    ctx.font = '700 30px "Sora", system-ui, -apple-system, sans-serif';
     ctx.fillText(kicker.toUpperCase(), 88, 240);
 
     // Headline with clean word wrapping
     ctx.fillStyle = thumbnail.textColor;
-    ctx.font = '800 84px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif';
+    ctx.font = '700 84px "Sora", system-ui, -apple-system, sans-serif';
     const words = headline.split(/\s+/);
     const lines: string[] = [];
     let currentLine = '';
@@ -70,7 +70,7 @@ export function ThumbnailCard({ thumbnail }: ThumbnailCardProps) {
 
     // Subtitle
     ctx.globalAlpha = 0.85;
-    ctx.font = '500 34px "DM Sans", system-ui, -apple-system, sans-serif';
+    ctx.font = '500 34px "Sora", system-ui, -apple-system, sans-serif';
     ctx.fillText(subtitle, 88, Math.min(y + 24, 635));
     ctx.globalAlpha = 1;
 
@@ -82,16 +82,16 @@ export function ThumbnailCard({ thumbnail }: ThumbnailCardProps) {
   };
 
   return (
-    <div className="mt-3 overflow-hidden rounded-2xl border border-[#DCE7E3] bg-white dark:border-[#182C26] dark:bg-[#08110F]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE7E3] bg-[#F2F7F5] px-3.5 py-2.5 dark:border-[#182C26] dark:bg-[#0C1714]">
-        <span className="text-xs font-medium text-zinc-600 tabular-nums dark:text-[#A5C3BA]">
+    <div className="mt-3 overflow-hidden rounded-2xl border border-emerald-600/20 bg-white dark:border-[#00C982]/20 dark:bg-[#040D09]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-600/15 bg-emerald-50/50 px-3.5 py-2.5 dark:border-[#00C982]/18 dark:bg-[#07150F]">
+        <span className="text-xs font-medium text-zinc-600 tabular-nums dark:text-[#A5D9C4]">
           Thumbnail · 1280×720 (16:9)
         </span>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setEditing((v) => !v)}
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#D4E2DD] bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-[#1B312B] dark:bg-[#0A1311] dark:text-[#CBE2DA] dark:hover:bg-[#11221D]"
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-emerald-600/20 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-emerald-50 dark:border-[#00C982]/22 dark:bg-[#06110D] dark:text-[#C5EFE0] dark:hover:bg-[#0D231A]"
           >
             <Pencil className="h-3.5 w-3.5" />
             <span>{editing ? 'Done' : 'Edit Text'}</span>
@@ -99,7 +99,7 @@ export function ThumbnailCard({ thumbnail }: ThumbnailCardProps) {
           <button
             type="button"
             onClick={handleDownloadPng}
-            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-[#186E5C] px-3.5 text-xs font-semibold text-white hover:bg-[#1E7F6B]"
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-[#15803D] px-3.5 text-xs font-semibold text-white hover:bg-[#169244] dark:bg-[#00C982] dark:text-[#020806] dark:hover:bg-[#19DC96]"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Download PNG</span>
@@ -108,33 +108,33 @@ export function ThumbnailCard({ thumbnail }: ThumbnailCardProps) {
       </div>
 
       {editing && (
-        <div className="grid grid-cols-1 gap-2.5 border-b border-[#DCE7E3] bg-[#F4F8F6] p-3 dark:border-[#182C26] dark:bg-[#0A1311] sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2.5 border-b border-emerald-600/15 bg-emerald-50/35 p-3 dark:border-[#00C982]/18 dark:bg-[#06110D] sm:grid-cols-3">
           <input
             type="text"
             value={kicker}
             onChange={(e) => setKicker(e.target.value)}
             placeholder="Top label"
-            className="h-9 rounded-xl border border-[#D4E2DD] bg-white px-3 text-xs text-zinc-900 focus:border-[#247A67] focus:outline-none dark:border-[#1B312B] dark:bg-[#0E1B17] dark:text-[#EFF8F5]"
+            className="h-9 rounded-xl border border-emerald-600/20 bg-white px-3 text-xs text-zinc-900 focus:border-[#00C982] focus:outline-none dark:border-[#00C982]/22 dark:bg-[#030B08] dark:text-[#ECFDF5]"
           />
           <input
             type="text"
             value={headline}
             onChange={(e) => setHeadline(e.target.value)}
             placeholder="Main headline"
-            className="h-9 rounded-xl border border-[#D4E2DD] bg-white px-3 text-xs text-zinc-900 focus:border-[#247A67] focus:outline-none dark:border-[#1B312B] dark:bg-[#0E1B17] dark:text-[#EFF8F5]"
+            className="h-9 rounded-xl border border-emerald-600/20 bg-white px-3 text-xs text-zinc-900 focus:border-[#00C982] focus:outline-none dark:border-[#00C982]/22 dark:bg-[#030B08] dark:text-[#ECFDF5]"
           />
           <input
             type="text"
             value={subtitle}
             onChange={(e) => setSubtitle(e.target.value)}
             placeholder="Subtitle"
-            className="h-9 rounded-xl border border-[#D4E2DD] bg-white px-3 text-xs text-zinc-900 focus:border-[#247A67] focus:outline-none dark:border-[#1B312B] dark:bg-[#0E1B17] dark:text-[#EFF8F5]"
+            className="h-9 rounded-xl border border-emerald-600/20 bg-white px-3 text-xs text-zinc-900 focus:border-[#00C982] focus:outline-none dark:border-[#00C982]/22 dark:bg-[#030B08] dark:text-[#ECFDF5]"
           />
         </div>
       )}
 
       {/* Responsive 16:9 Preview */}
-      <div className="bg-[#EBF2EF] p-3 dark:bg-[#050908]">
+      <div className="bg-emerald-50/40 p-3 dark:bg-[#020806]">
         <div
           className="relative flex aspect-video w-full flex-col justify-center overflow-hidden rounded-xl p-6 sm:p-8"
           style={{

@@ -15,13 +15,13 @@ export function PakMindLogo({ size = 28 }: { size?: number }) {
     >
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#1B6E5C" />
-          <stop offset="55%" stopColor="#10493D" />
-          <stop offset="100%" stopColor="#092922" />
+          <stop offset="0%" stopColor="#00C982" />
+          <stop offset="52%" stopColor="#15803D" />
+          <stop offset="100%" stopColor="#063621" />
         </linearGradient>
         <linearGradient id={ringId} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#66C7AE" stopOpacity="0.55" />
-          <stop offset="100%" stopColor="#1A5C4D" stopOpacity="0.2" />
+          <stop offset="0%" stopColor="#86FFD2" stopOpacity="0.65" />
+          <stop offset="100%" stopColor="#00C982" stopOpacity="0.18" />
         </linearGradient>
       </defs>
       <rect width="32" height="32" rx="10" fill={`url(#${gradId})`} />
@@ -36,12 +36,12 @@ export function PakMindLogo({ size = 28 }: { size?: number }) {
       />
       <path
         d="M12 22.5V9.5H17.1C19.5 9.5 21 10.9 21 13.1C21 15.3 19.5 16.7 17.1 16.7H12"
-        stroke="#ECF9F5"
-        strokeWidth="2.4"
+        stroke="#F0FFF9"
+        strokeWidth="2.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="20.6" cy="21" r="1.7" fill="#6ED3B9" />
+      <circle cx="20.6" cy="21" r="1.8" fill="#A7FFE0" />
     </svg>
   );
 }
@@ -63,8 +63,8 @@ export function GeminiMark({ size = 14 }: { size?: number }) {
     >
       <defs>
         <linearGradient id={gradId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#72D0B7" />
-          <stop offset="100%" stopColor="#1D7D69" />
+          <stop offset="0%" stopColor="#7CFFD0" />
+          <stop offset="100%" stopColor="#00C982" />
         </linearGradient>
       </defs>
       <path

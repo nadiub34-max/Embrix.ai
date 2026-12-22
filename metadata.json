@@ -1,5 +1,5 @@
 {
-  "name": "ZYNTRIQ AI",
+  "name": "pakmind-ai"
   "description": "Create Anything. Imagine Everything. An all-in-one AI platform for chat, image generation, website building, coding, writing, and PDF analysis.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

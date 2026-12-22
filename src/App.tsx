@@ -17,6 +17,7 @@ import {
   streamConversationTurn,
   upsertConversation,
 } from './lib/api';
+import type { VoiceSpeed } from './hooks/useVoiceCommand';
 import type {
   ChatMessage,
   Conversation,
@@ -26,6 +27,7 @@ import type {
 } from './types/ai';
 
 const THEME_STORAGE_KEY = 'pakmind_theme';
+const VOICE_SPEED_STORAGE_KEY = 'pakmind_voice_speed';
 
 const DEFAULT_CAPABILITIES: ToolCapabilityStatus = {
   chat: true,
@@ -51,6 +53,16 @@ function getInitialTheme(): 'dark' | 'light' {
     // ignore storage errors
   }
   return 'dark';
+}
+
+function getInitialVoiceSpeed(): VoiceSpeed {
+  try {
+    const saved = localStorage.getItem(VOICE_SPEED_STORAGE_KEY);
+    if (saved === 'slow' || saved === 'normal' || saved === 'fast') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'normal';
 }
 
 function isImageFile(file: File): boolean {
@@ -105,6 +117,7 @@ export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>(() => loadLocalConversations());
 
   const [theme, setTheme] = useState<'dark' | 'light'>(() => getInitialTheme());
+  const [voiceSpeed, setVoiceSpeed] = useState<VoiceSpeed>(() => getInitialVoiceSpeed());
   const [activeView, setActiveView] = useState<WorkspaceView>('chat');
 
   // Every new chat gets a unique ID right away; switching or clicking New Chat creates a fresh ID
@@ -145,9 +158,17 @@ export default function App() {
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#050908' : '#F4F8F6');
+      metaTheme.setAttribute('content', theme === 'dark' ? '#020806' : '#FFFFFF');
     }
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VOICE_SPEED_STORAGE_KEY, voiceSpeed);
+    } catch {
+      // ignore storage errors
+    }
+  }, [voiceSpeed]);
 
   const activeConversation =
     conversations.find((c) => c.id === activeConversationId) || null;
@@ -198,6 +219,10 @@ export default function App() {
 
   const handleToggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
+  const handleSetTheme = (next: 'dark' | 'light') => {
+    setTheme(next);
   };
 
   const handleNewChat = () => {
@@ -725,7 +750,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-[#F4F8F6] text-zinc-900 dark:bg-[#050908] dark:text-[#E6F2EE]">
+    <div className="flex h-dvh w-full overflow-hidden bg-white text-zinc-900 dark:bg-[#020806] dark:text-[#ECFDF5]">
       <Sidebar
         conversations={conversations}
         activeConversationId={activeConversationId}
@@ -756,6 +781,7 @@ export default function App() {
         isLoading={loadingChatId === activeConversationId}
         loadingStatus={loadingChatId === activeConversationId ? loadingStatus : null}
         error={chatError}
+        voiceSpeed={voiceSpeed}
         onToggleSidebar={handleToggleSidebar}
         onOpenHistory={handleOpenChatHistory}
         onNewChat={handleNewChat}
@@ -779,9 +805,11 @@ export default function App() {
         open={settingsModalOpen}
         user={user}
         theme={theme}
+        voiceSpeed={voiceSpeed}
         capabilities={capabilities}
         onClose={() => setSettingsModalOpen(false)}
-        onToggleTheme={handleToggleTheme}
+        onSetTheme={handleSetTheme}
+        onChangeVoiceSpeed={setVoiceSpeed}
         onOpenAuth={() => setAuthModalOpen(true)}
         onProfileUpdated={(updated) => setUser(updated)}
         onSignOut={handleSignOut}

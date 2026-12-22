@@ -60,16 +60,16 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
 
   return (
     <>
-      <div className="mt-3 overflow-hidden rounded-2xl border border-[#DCE7E3] bg-white dark:border-[#182C26] dark:bg-[#08110F]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE7E3] bg-[#F2F7F5] px-3.5 py-2.5 dark:border-[#182C26] dark:bg-[#0C1714]">
-          <div className="flex items-center gap-1 rounded-xl bg-[#E2EEEA] p-0.5 dark:bg-[#11221D]">
+      <div className="mt-3 overflow-hidden rounded-2xl border border-emerald-600/20 bg-white dark:border-[#00C982]/20 dark:bg-[#040D09]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-600/15 bg-emerald-50/50 px-3.5 py-2.5 dark:border-[#00C982]/18 dark:bg-[#07150F]">
+          <div className="flex items-center gap-1 rounded-xl bg-emerald-100/70 p-0.5 dark:bg-[#0B2219]">
             <button
               type="button"
               onClick={() => setTab('preview')}
               className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-[10px] px-3 text-xs font-medium transition-colors ${
                 tab === 'preview'
-                  ? 'bg-white text-zinc-900 shadow-xs dark:bg-[#19332B] dark:text-[#EDF7F4]'
-                  : 'text-zinc-600 dark:text-[#86A89E]'
+                  ? 'bg-white text-zinc-900 shadow-xs dark:bg-[#103023] dark:text-[#ECFDF5]'
+                  : 'text-zinc-600 dark:text-[#7EB29E]'
               }`}
             >
               <Eye className="h-3.5 w-3.5" />
@@ -80,8 +80,8 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
               onClick={() => setTab('code')}
               className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-[10px] px-3 text-xs font-medium transition-colors ${
                 tab === 'code'
-                  ? 'bg-white text-zinc-900 shadow-xs dark:bg-[#19332B] dark:text-[#EDF7F4]'
-                  : 'text-zinc-600 dark:text-[#86A89E]'
+                  ? 'bg-white text-zinc-900 shadow-xs dark:bg-[#103023] dark:text-[#ECFDF5]'
+                  : 'text-zinc-600 dark:text-[#7EB29E]'
               }`}
             >
               <Code2 className="h-3.5 w-3.5" />
@@ -92,15 +92,15 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
           <div className="flex flex-wrap items-center gap-1.5">
             {tab === 'preview' && (
               <>
-                <div className="hidden items-center gap-0.5 rounded-xl border border-[#D4E2DD] bg-white p-0.5 dark:border-[#1B312B] dark:bg-[#0A1311] sm:flex">
+                <div className="hidden items-center gap-0.5 rounded-xl border border-emerald-600/20 bg-white p-0.5 dark:border-[#00C982]/22 dark:bg-[#06110D] sm:flex">
                   <button
                     type="button"
                     onClick={() => setViewport('desktop')}
                     aria-label="Desktop preview"
                     className={`rounded-lg p-1.5 ${
                       viewport === 'desktop'
-                        ? 'bg-[#E6F1ED] text-[#15725F] dark:bg-[#142C26] dark:text-[#5DC2AE]'
-                        : 'text-zinc-500 dark:text-[#7DA096]'
+                        ? 'bg-emerald-100/80 text-[#15803D] dark:bg-[#0E291E] dark:text-[#00C982]'
+                        : 'text-zinc-500 dark:text-[#78AA98]'
                     }`}
                   >
                     <Monitor className="h-3.5 w-3.5" />
@@ -111,8 +111,8 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
                     aria-label="Mobile preview"
                     className={`rounded-lg p-1.5 ${
                       viewport === 'mobile'
-                        ? 'bg-[#E6F1ED] text-[#15725F] dark:bg-[#142C26] dark:text-[#5DC2AE]'
-                        : 'text-zinc-500 dark:text-[#7DA096]'
+                        ? 'bg-emerald-100/80 text-[#15803D] dark:bg-[#0E291E] dark:text-[#00C982]'
+                        : 'text-zinc-500 dark:text-[#78AA98]'
                     }`}
                   >
                     <Smartphone className="h-3.5 w-3.5" />
@@ -121,7 +121,7 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
                 <button
                   type="button"
                   onClick={() => setFullscreen(true)}
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#D4E2DD] bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-[#1B312B] dark:bg-[#0A1311] dark:text-[#CBE2DA] dark:hover:bg-[#11221D]"
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-emerald-600/20 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-emerald-50 dark:border-[#00C982]/22 dark:bg-[#06110D] dark:text-[#C5EFE0] dark:hover:bg-[#0D231A]"
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
                   <span>Full Screen</span>
@@ -132,7 +132,7 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
             <button
               type="button"
               onClick={handleDownloadHtml}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#D4E2DD] bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-[#1B312B] dark:bg-[#0A1311] dark:text-[#CBE2DA] dark:hover:bg-[#11221D]"
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-emerald-600/20 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-emerald-50 dark:border-[#00C982]/22 dark:bg-[#06110D] dark:text-[#C5EFE0] dark:hover:bg-[#0D231A]"
             >
               <Download className="h-3.5 w-3.5" />
               <span>HTML</span>
@@ -140,7 +140,7 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
             <button
               type="button"
               onClick={handleDownloadZip}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#D4E2DD] bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-[#1B312B] dark:bg-[#0A1311] dark:text-[#CBE2DA] dark:hover:bg-[#11221D]"
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-emerald-600/20 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-emerald-50 dark:border-[#00C982]/22 dark:bg-[#06110D] dark:text-[#C5EFE0] dark:hover:bg-[#0D231A]"
             >
               <Download className="h-3.5 w-3.5" />
               <span>ZIP</span>
@@ -149,18 +149,18 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
         </div>
 
         {tab === 'preview' ? (
-          <div className="flex justify-center bg-[#EBF2EF] p-2.5 dark:bg-[#050908] sm:p-3">
+          <div className="flex justify-center bg-emerald-50/40 p-2.5 dark:bg-[#020806] sm:p-3">
             <iframe
               title={website.title}
               sandbox="allow-scripts"
               srcDoc={website.previewHtml}
-              className={`h-[480px] rounded-xl border border-[#D4E2DD] bg-white transition-all dark:border-[#182C26] ${
+              className={`h-[480px] rounded-xl border border-emerald-600/20 bg-white transition-all dark:border-[#00C982]/20 ${
                 viewport === 'mobile' ? 'w-[360px] max-w-full' : 'w-full'
               }`}
             />
           </div>
         ) : (
-          <div className="bg-[#060D0B] text-[#E3F1EC]">
+          <div className="bg-[#030A07] text-[#E6FCF3]">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-3.5 py-2">
               <div className="flex items-center gap-1">
                 {(
@@ -204,20 +204,20 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
 
       {fullscreen && (
         <div
-          className="fixed inset-0 z-50 flex flex-col bg-[#F4F8F6] dark:bg-[#050908]"
+          className="fixed inset-0 z-50 flex flex-col bg-white dark:bg-[#020806]"
           role="dialog"
           aria-modal="true"
           aria-label={`${website.title} full screen preview`}
         >
-          <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#DCE7E3] px-4 dark:border-[#182C26]">
-            <span className="truncate font-display text-sm font-semibold text-zinc-900 dark:text-[#EFF8F5]">
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-emerald-600/20 px-4 dark:border-[#00C982]/20">
+            <span className="truncate font-display text-sm font-semibold text-zinc-900 dark:text-[#ECFDF5]">
               {website.title}
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleDownloadHtml}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#D4E2DD] px-3.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-[#1B312B] dark:text-[#CBE2DA] dark:hover:bg-[#11221D]"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-600/20 px-3.5 text-xs font-medium text-zinc-700 hover:bg-emerald-50 dark:border-[#00C982]/25 dark:text-[#C5EFE0] dark:hover:bg-[#0D231A]"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Download HTML</span>
@@ -226,18 +226,18 @@ export function WebsitePreviewCard({ website }: WebsitePreviewCardProps) {
                 type="button"
                 onClick={() => setFullscreen(false)}
                 aria-label="Exit full screen preview"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#D4E2DD] text-zinc-700 hover:bg-zinc-50 dark:border-[#1B312B] dark:text-[#CBE2DA] dark:hover:bg-[#11221D]"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-600/20 text-zinc-700 hover:bg-emerald-50 dark:border-[#00C982]/25 dark:text-[#C5EFE0] dark:hover:bg-[#0D231A]"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
           </div>
-          <div className="flex-1 bg-[#EBF2EF] p-2 dark:bg-[#050908] sm:p-3">
+          <div className="flex-1 bg-emerald-50/40 p-2 dark:bg-[#020806] sm:p-3">
             <iframe
               title={`${website.title} full screen`}
               sandbox="allow-scripts"
               srcDoc={website.previewHtml}
-              className="h-full w-full rounded-xl border border-[#D4E2DD] bg-white dark:border-[#182C26]"
+              className="h-full w-full rounded-xl border border-emerald-600/20 bg-white dark:border-[#00C982]/20"
             />
           </div>
         </div>

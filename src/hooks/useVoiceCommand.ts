@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type VoiceMode = 'idle' | 'standby' | 'listening';
+export type VoiceSpeed = 'slow' | 'normal' | 'fast';
+
+export const VOICE_SPEED_RATES: Record<VoiceSpeed, number> = {
+  slow: 0.8,
+  normal: 1.0,
+  fast: 1.25,
+};
 
 export interface VoiceErrorState {
   code: 'unsupported' | 'denied' | 'no-device' | 'network' | 'no-speech' | 'unknown';
@@ -56,7 +63,7 @@ function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
   return win.SpeechRecognition || win.webkitSpeechRecognition || null;
 }
 
-const WAKE_PHRASE_REGEX = /\b(?:hey\s+)?(?:a\.?\s*i\.?|ai)\s+studio\b[,:;.!?]?\s*/i;
+const WAKE_PHRASE_REGEX = /\b(?:hey\s+)?hello\b[,:;.!?]?\s*/i;
 
 export function extractAfterWakePhrase(text: string): { detected: boolean; command: string } {
   const match = text.match(WAKE_PHRASE_REGEX);
@@ -67,22 +74,47 @@ export function extractAfterWakePhrase(text: string): { detected: boolean; comma
   return { detected: true, command: after };
 }
 
+export function cleanTextForSpeech(markdown: string): string {
+  return markdown
+    .replace(/```[\s\S]*?```/g, ' code snippet omitted. ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[*_~>-]+/g, ' ')
+    .replace(/\|/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 interface UseVoiceCommandOptions {
   onCommand: (spokenText: string) => void;
   language?: string;
+  voiceSpeed?: VoiceSpeed;
 }
 
-export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceCommandOptions) {
+export function useVoiceCommand({
+  onCommand,
+  language = 'en-US',
+  voiceSpeed = 'normal',
+}: UseVoiceCommandOptions) {
   const [supported] = useState(() => Boolean(getSpeechRecognitionCtor()));
+  const [ttsSupported] = useState(
+    () => typeof window !== 'undefined' && 'speechSynthesis' in window
+  );
   const [mode, setMode] = useState<VoiceMode>('idle');
   const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [wakeTriggered, setWakeTriggered] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
   const [permissionState, setPermissionState] = useState<'unknown' | 'granted' | 'denied'>('unknown');
   const [error, setError] = useState<VoiceErrorState | null>(null);
 
   const onCommandRef = useRef(onCommand);
   onCommandRef.current = onCommand;
+
+  const voiceSpeedRef = useRef<VoiceSpeed>(voiceSpeed);
+  voiceSpeedRef.current = voiceSpeed;
 
   const modeRef = useRef<VoiceMode>('idle');
   modeRef.current = mode;
@@ -98,6 +130,38 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
   const activeTranscriptRef = useRef('');
   const sentForSessionRef = useRef(false);
   const lastErrorCodeRef = useRef<string | null>(null);
+
+  const stopSpeaking = useCallback(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore synthesis cancel errors
+      }
+    }
+    setIsSpeaking(false);
+  }, []);
+
+  const speak = useCallback(
+    (rawText: string) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      const cleaned = cleanTextForSpeech(rawText);
+      if (!cleaned) return;
+      stopSpeaking();
+      try {
+        const utterance = new SpeechSynthesisUtterance(cleaned);
+        utterance.rate = VOICE_SPEED_RATES[voiceSpeedRef.current] ?? 1.0;
+        utterance.pitch = 1.0;
+        utterance.onstart = () => setIsSpeaking(true);
+        utterance.onend = () => setIsSpeaking(false);
+        utterance.onerror = () => setIsSpeaking(false);
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        setIsSpeaking(false);
+      }
+    },
+    [stopSpeaking]
+  );
 
   const clearTimers = useCallback(() => {
     if (restartTimerRef.current !== null) {
@@ -157,12 +221,10 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
 
   const requestMicPermission = useCallback(async (): Promise<boolean> => {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      // Fall back to letting SpeechRecognition trigger the prompt directly
       return true;
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      // Release tracks right away so Android Chrome frees the mic for SpeechRecognition
       for (const track of stream.getTracks()) {
         track.stop();
       }
@@ -186,7 +248,6 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
         });
         return false;
       }
-      // Continue and let SpeechRecognition handle any remaining browser edge case
       return true;
     }
   }, []);
@@ -216,6 +277,7 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
         return;
       }
 
+      stopSpeaking();
       stopRecognitionInstance();
       lastErrorCodeRef.current = null;
       sentForSessionRef.current = false;
@@ -277,7 +339,7 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
           return;
         }
 
-        // Active listening mode (direct mic tap or after "AI Studio" wake phrase)
+        // Active listening mode (direct tap or after "Hello" wake phrase)
         let fullFinal = '';
         let fullInterim = '';
         for (let i = 0; i < event.results.length; i++) {
@@ -292,9 +354,9 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
 
         const combined = (fullFinal + fullInterim).trim();
         const wakeCheck = extractAfterWakePhrase(combined);
-        const cleanedText = wakeCheck.detected ? wakeCheck.command : combined;
+        const cleanedText = wakeCheck.detected && wakeCheck.command ? wakeCheck.command : combined;
 
-        if (cleanedText) {
+        if (cleanedText && !(wakeCheck.detected && !wakeCheck.command)) {
           activeTranscriptRef.current = cleanedText;
           setTranscript(cleanedText);
           scheduleSilenceSubmit();
@@ -308,7 +370,6 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
         if (code === 'aborted') return;
 
         if (code === 'no-speech') {
-          // Quiet pause — keep standby alive silently; ignore transient silence
           if (modeRef.current === 'listening' && activeTranscriptRef.current.trim()) {
             dispatchCommand(activeTranscriptRef.current);
           }
@@ -349,7 +410,7 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
 
         setError({
           code: 'unknown',
-          message: 'Voice recognition interrupted. Tap the mic to try again.',
+          message: 'Voice recognition interrupted. Tap to try again.',
         });
       };
 
@@ -370,13 +431,11 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
           return;
         }
 
-        // If user already spoke something in active mode before Android ended the session, send it
         if (modeRef.current === 'listening' && activeTranscriptRef.current.trim()) {
           dispatchCommand(activeTranscriptRef.current);
           if (!wakeEnabledRef.current) return;
         }
 
-        // Restart smoothly on Android Chrome when standby wake-word or listening is still active
         if (!isRestartingRef.current && shouldRunRef.current) {
           isRestartingRef.current = true;
           const delayMs = lastErrorCodeRef.current === 'network' ? 1500 : 280;
@@ -403,7 +462,7 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
         setMode('idle');
       }
     },
-    [dispatchCommand, language, scheduleSilenceSubmit, stopRecognitionInstance]
+    [dispatchCommand, language, scheduleSilenceSubmit, stopRecognitionInstance, stopSpeaking]
   );
 
   const stopListening = useCallback(() => {
@@ -419,6 +478,7 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
 
   const startDirectListening = useCallback(async () => {
     setError(null);
+    stopSpeaking();
     if (!supported) {
       setError({
         code: 'unsupported',
@@ -430,7 +490,7 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
     if (!allowed) return;
     setWakeTriggered(false);
     startRecognitionLoop('listening');
-  }, [requestMicPermission, startRecognitionLoop, supported]);
+  }, [requestMicPermission, startRecognitionLoop, stopSpeaking, supported]);
 
   const toggleWakeWord = useCallback(async () => {
     if (wakeWordEnabled || mode === 'standby') {
@@ -438,11 +498,12 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
       return;
     }
     setError(null);
+    stopSpeaking();
     if (!supported) {
       setError({
         code: 'unsupported',
         message:
-          'Hands-free "AI Studio" wake word is not supported in this browser. Try Chrome on Android.',
+          'Hands-free "Hello" wake word is not supported in this browser. Try Chrome on Android.',
       });
       return;
     }
@@ -451,7 +512,15 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
     setWakeWordEnabled(true);
     setWakeTriggered(false);
     startRecognitionLoop('standby');
-  }, [mode, requestMicPermission, startRecognitionLoop, stopListening, supported, wakeWordEnabled]);
+  }, [
+    mode,
+    requestMicPermission,
+    startRecognitionLoop,
+    stopListening,
+    stopSpeaking,
+    supported,
+    wakeWordEnabled,
+  ]);
 
   const submitCurrentTranscript = useCallback(() => {
     const current = activeTranscriptRef.current.trim();
@@ -469,21 +538,26 @@ export function useVoiceCommand({ onCommand, language = 'en-US' }: UseVoiceComma
       shouldRunRef.current = false;
       clearTimers();
       stopRecognitionInstance();
+      stopSpeaking();
     };
-  }, [clearTimers, stopRecognitionInstance]);
+  }, [clearTimers, stopRecognitionInstance, stopSpeaking]);
 
   return {
     supported,
+    ttsSupported,
     mode,
     wakeWordEnabled,
     wakeTriggered,
     transcript,
+    isSpeaking,
     permissionState,
     error,
     startDirectListening,
     toggleWakeWord,
     stopListening,
     submitCurrentTranscript,
+    speak,
+    stopSpeaking,
     dismissError,
   };
 }
