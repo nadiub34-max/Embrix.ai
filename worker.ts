@@ -2,8 +2,19 @@ import {
   hasConfiguredGeminiKey,
   isWebSearchEnabled,
   normalizeAiError,
+  readEnvValue,
   type AiRuntimeEnv,
 } from './server/ai/client.ts';
+import {
+  LIVE_INPUT_MIME,
+  LIVE_MAX_CLIENT_MESSAGE_BYTES,
+  LIVE_MODEL,
+  LIVE_SYSTEM_INSTRUCTION,
+  classifyLiveError,
+  isAllowedLiveOrigin,
+  isValidPcmBase64,
+  resolveLiveVoice,
+} from './server/ai/liveConfig.ts';
 import {
   MAX_IMAGE_BYTES,
   MAX_PDF_BYTES,
@@ -36,6 +47,17 @@ interface ExecutionContextLike {
   waitUntil(promise: Promise<unknown>): void;
   passThroughOnException(): void;
 }
+
+interface CfWebSocketLike {
+  accept(): void;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
+  addEventListener(type: 'close', listener: (event: { code?: number; reason?: string }) => void): void;
+  addEventListener(type: 'error', listener: (event: unknown) => void): void;
+}
+
+type CfWebSocketPairCtor = new () => { 0: CfWebSocketLike; 1: CfWebSocketLike };
 
 export interface Env extends AiRuntimeEnv {
   ASSETS: AssetsFetcher;
@@ -617,6 +639,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
           image: imageConnected,
           imageModel: imageProvider.model,
           webSearch,
+          liveVoice: hasGeminiKey,
         },
         storage: {
           accounts: Boolean(env.EMBRIX_KV),
@@ -626,6 +649,286 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       corsHeaders,
       { 'Cache-Control': 'no-store' }
     );
+  }
+
+  // --- Real-Time Gemini Live Voice WebSocket Proxy ---
+  if (pathname === '/api/live') {
+    const upgradeHeader = (request.headers.get('Upgrade') || '').toLowerCase();
+    if (upgradeHeader !== 'websocket') {
+      return jsonResponse(
+        { error: 'WebSocket upgrade required for Live Voice.', code: 'UPGRADE_REQUIRED' },
+        426,
+        corsHeaders
+      );
+    }
+
+    const origin = request.headers.get('Origin');
+    const hostHeader = request.headers.get('X-Forwarded-Host') || request.headers.get('Host');
+    if (!isAllowedLiveOrigin(origin, hostHeader, getAllowedOrigins(env))) {
+      return jsonResponse({ error: 'Invalid request origin.', code: 'FORBIDDEN' }, 403, corsHeaders);
+    }
+
+    const apiKey = readEnvValue('GEMINI_API_KEY', env);
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      return jsonResponse(
+        {
+          error: 'Live Voice is not configured yet. Set GEMINI_API_KEY as a Cloudflare Worker secret.',
+          code: 'AI_NOT_CONFIGURED',
+        },
+        503,
+        corsHeaders
+      );
+    }
+
+    const PairCtor = (globalThis as unknown as { WebSocketPair?: CfWebSocketPairCtor })
+      .WebSocketPair;
+    if (!PairCtor) {
+      return jsonResponse(
+        { error: 'WebSocket runtime unavailable.', code: 'WS_UNAVAILABLE' },
+        501,
+        corsHeaders
+      );
+    }
+
+    const voiceName = resolveLiveVoice(url.searchParams.get('voice'));
+    const upstreamUrl = `https://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(
+      apiKey
+    )}`;
+
+    let upstreamResponse: Response & { webSocket?: CfWebSocketLike };
+    try {
+      upstreamResponse = (await fetch(upstreamUrl, {
+        headers: {
+          Upgrade: 'websocket',
+          'User-Agent': 'aistudio-build',
+        },
+      })) as Response & { webSocket?: CfWebSocketLike };
+    } catch {
+      return jsonResponse(
+        { error: 'Could not reach the Gemini Live service.', code: 'LIVE_UPSTREAM_ERROR' },
+        502,
+        corsHeaders
+      );
+    }
+
+    const upstreamWs = upstreamResponse.webSocket;
+    if (!upstreamWs) {
+      return jsonResponse(
+        {
+          error: 'Gemini Live WebSocket handshake failed. Verify your GEMINI_API_KEY secret.',
+          code: 'LIVE_HANDSHAKE_FAILED',
+        },
+        502,
+        corsHeaders
+      );
+    }
+
+    const pair = new PairCtor();
+    const clientWs = pair[0];
+    const serverWs = pair[1];
+    serverWs.accept();
+    upstreamWs.accept();
+
+    const decoder = new TextDecoder();
+    let closed = false;
+
+    const sendClient = (payload: Record<string, unknown>) => {
+      if (closed) return;
+      try {
+        serverWs.send(JSON.stringify(payload));
+      } catch {
+        closed = true;
+      }
+    };
+
+    const closeBoth = (code = 1000, reason = 'Session ended') => {
+      if (closed) return;
+      closed = true;
+      try {
+        upstreamWs.close(code, reason);
+      } catch {
+        // ignore
+      }
+      try {
+        serverWs.close(code, reason);
+      } catch {
+        // ignore
+      }
+    };
+
+    upstreamWs.addEventListener('message', (event) => {
+      if (closed) return;
+      let text = '';
+      if (typeof event.data === 'string') {
+        text = event.data;
+      } else if (event.data instanceof ArrayBuffer) {
+        text = decoder.decode(event.data);
+      } else if (ArrayBuffer.isView(event.data)) {
+        text = decoder.decode(event.data);
+      }
+      if (!text) return;
+
+      let message: {
+        setupComplete?: unknown;
+        serverContent?: {
+          inputTranscription?: { text?: string };
+          outputTranscription?: { text?: string };
+          modelTurn?: {
+            parts?: Array<{ inlineData?: { data?: string; mimeType?: string } }>;
+          };
+          interrupted?: boolean;
+          interactionStatus?: string;
+          turnComplete?: boolean;
+        };
+      };
+      try {
+        message = JSON.parse(text);
+      } catch {
+        return;
+      }
+
+      if (message.setupComplete) {
+        sendClient({ type: 'ready', voice: voiceName, model: LIVE_MODEL });
+      }
+
+      const content = message.serverContent;
+      if (!content) return;
+
+      if (content.inputTranscription?.text) {
+        sendClient({ type: 'inputTranscript', text: content.inputTranscription.text });
+      }
+      if (content.outputTranscription?.text) {
+        sendClient({ type: 'outputTranscript', text: content.outputTranscription.text });
+      }
+      if (Array.isArray(content.modelTurn?.parts)) {
+        for (const part of content.modelTurn.parts) {
+          if (part.inlineData?.data) {
+            sendClient({
+              type: 'audio',
+              data: part.inlineData.data,
+              mimeType: part.inlineData.mimeType || 'audio/pcm;rate=24000',
+            });
+          }
+        }
+      }
+      if (content.interrupted) {
+        sendClient({ type: 'interrupted' });
+      }
+      if (content.interactionStatus) {
+        sendClient({ type: 'status', interactionStatus: content.interactionStatus });
+      }
+      if (content.turnComplete) {
+        sendClient({ type: 'turnComplete' });
+      }
+    });
+
+    upstreamWs.addEventListener('close', (event) => {
+      if (closed) return;
+      const code = Number(event?.code || 0);
+      const reason = typeof event?.reason === 'string' ? event.reason : '';
+      if (code && code !== 1000 && code !== 1001) {
+        const normalized = classifyLiveError(reason, code);
+        sendClient({
+          type: 'error',
+          code: normalized.code,
+          message: normalized.message,
+          fatal: normalized.fatal,
+        });
+      }
+      closeBoth(1000, 'Upstream closed');
+    });
+
+    upstreamWs.addEventListener('error', () => {
+      if (closed) return;
+      sendClient({
+        type: 'error',
+        code: 'LIVE_CONNECTION_ERROR',
+        message: 'The live voice connection was interrupted.',
+        fatal: false,
+      });
+      closeBoth(1011, 'Upstream error');
+    });
+
+    serverWs.addEventListener('message', (event) => {
+      if (closed) return;
+      if (typeof event.data !== 'string' || event.data.length > LIVE_MAX_CLIENT_MESSAGE_BYTES) {
+        return;
+      }
+      let parsed: { type?: unknown; data?: unknown; text?: unknown };
+      try {
+        parsed = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (parsed.type === 'ping') {
+        sendClient({ type: 'pong' });
+        return;
+      }
+      if (parsed.type === 'end') {
+        closeBoth(1000, 'User ended');
+        return;
+      }
+      if (parsed.type === 'audio' && isValidPcmBase64(parsed.data)) {
+        try {
+          upstreamWs.send(
+            JSON.stringify({
+              realtimeInput: {
+                audio: {
+                  data: parsed.data,
+                  mimeType: LIVE_INPUT_MIME,
+                },
+              },
+            })
+          );
+        } catch {
+          closeBoth(1011, 'Send failed');
+        }
+        return;
+      }
+      if (parsed.type === 'text' && typeof parsed.text === 'string') {
+        const text = parsed.text.trim().slice(0, 1000);
+        if (text) {
+          try {
+            upstreamWs.send(JSON.stringify({ realtimeInput: { text } }));
+          } catch {
+            closeBoth(1011, 'Send failed');
+          }
+        }
+      }
+    });
+
+    serverWs.addEventListener('close', () => closeBoth(1000, 'Client closed'));
+    serverWs.addEventListener('error', () => closeBoth(1011, 'Client error'));
+
+    try {
+      upstreamWs.send(
+        JSON.stringify({
+          setup: {
+            model: `models/${LIVE_MODEL}`,
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName },
+                },
+              },
+            },
+            systemInstruction: {
+              parts: [{ text: LIVE_SYSTEM_INSTRUCTION }],
+            },
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+          },
+        })
+      );
+    } catch {
+      closeBoth(1011, 'Setup failed');
+    }
+
+    return new Response(null, {
+      status: 101,
+      webSocket: clientWs,
+    } as ResponseInit & { webSocket: CfWebSocketLike });
   }
 
   // --- Unified Conversational AI Endpoint (Non-Streaming) ---

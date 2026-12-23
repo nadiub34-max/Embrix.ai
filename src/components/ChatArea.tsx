@@ -2,12 +2,12 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  AudioLines,
   Check,
   Copy,
   Download,
   FileText,
   Image as ImageIcon,
-  Loader2,
   Menu,
   Mic,
   Paperclip,
@@ -214,6 +214,7 @@ interface ChatAreaProps {
   onStopGenerating: () => void;
   onRegenerateLast: () => Promise<void>;
   onEditUserMessage: (messageId: string, newText: string) => Promise<void>;
+  onStartLiveVoice?: () => void;
 }
 
 const VOICE_BAR_DELAYS = ['0ms', '130ms', '260ms', '160ms', '70ms'];
@@ -235,6 +236,7 @@ export function ChatArea({
   onStopGenerating,
   onRegenerateLast,
   onEditUserMessage,
+  onStartLiveVoice,
 }: ChatAreaProps) {
   const [input, setInput] = useState('');
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
@@ -808,11 +810,19 @@ export function ChatArea({
             ))}
 
             {isLoading && messages[messages.length - 1]?.role !== 'assistant' && (
-              <div className="flex items-center gap-2.5 sm:gap-3">
+              <div className="flex items-center gap-2.5 sm:gap-3" aria-live="polite">
                 <PakMindLogo size={26} />
-                <div className="inline-flex items-center gap-2 rounded-[20px] rounded-tl-md border border-zinc-200/80 bg-zinc-50 px-4 py-2.5 text-xs font-medium text-zinc-700 dark:border-[#00C878]/16 dark:bg-[#0B110F] dark:text-[#C8DFD6]">
-                  <Loader2 className="h-4 w-4 animate-spin text-[#008F57] dark:text-[#00C878]" />
-                  <span>{loadingStatus || 'Thinking...'}</span>
+                <div className="inline-flex items-center gap-2.5 rounded-[20px] rounded-tl-md border border-zinc-200/80 bg-zinc-50 px-4 py-3 text-xs font-medium text-zinc-700 dark:border-[#00C878]/16 dark:bg-[#0B110F] dark:text-[#C8DFD6]">
+                  <span className="inline-flex items-center gap-1" aria-hidden="true">
+                    <span className="pakmind-typing-dot h-1.5 w-1.5 rounded-full bg-[#00C878]" />
+                    <span className="pakmind-typing-dot h-1.5 w-1.5 rounded-full bg-[#00C878] [animation-delay:140ms]" />
+                    <span className="pakmind-typing-dot h-1.5 w-1.5 rounded-full bg-[#00C878] [animation-delay:280ms]" />
+                  </span>
+                  {loadingStatus && loadingStatus !== 'Thinking...' ? (
+                    <span>{loadingStatus}</span>
+                  ) : (
+                    <span className="sr-only">PakMind AI is typing</span>
+                  )}
                 </div>
               </div>
             )}
@@ -1016,6 +1026,26 @@ export function ChatArea({
                 className="ml-2 flex h-9 w-9 items-center justify-center rounded-xl text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-[#8FB5A6] dark:hover:bg-[#14261F] dark:hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Dedicated Live Voice Button */}
+          {onStartLiveVoice && (
+            <div className="mb-2.5 flex justify-center sm:justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  if (voice.isRecording) voice.stopRecording();
+                  if (voice.isSpeaking) voice.stopSpeaking();
+                  onStartLiveVoice();
+                }}
+                aria-label="Start Live Voice conversation"
+                title="Start real-time Live Voice conversation"
+                className="pakmind-live-btn inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[#00C878]/55 bg-white/95 px-4 text-xs font-semibold tracking-wide text-[#008F57] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-[#00C878] hover:bg-[#ECFDF5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C878] active:scale-[0.98] dark:border-[#00C878]/45 dark:bg-[#061811]/92 dark:text-[#00C878] dark:hover:border-[#00C878]/85 dark:hover:bg-[#0B261C] dark:hover:text-[#3FF5AC]"
+              >
+                <AudioLines className="h-4 w-4 shrink-0" />
+                <span className="whitespace-nowrap">Live Voice</span>
               </button>
             </div>
           )}

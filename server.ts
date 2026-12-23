@@ -1,10 +1,12 @@
 import 'dotenv/config';
 import crypto from 'crypto';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import express from 'express';
 import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
+import { attachLiveWebSocketServer } from './server/ai/liveBridge.ts';
 import {
   clearSessionCookie,
   extractAuthUser,
@@ -26,7 +28,12 @@ import {
   updateUser,
   upsertConversationForUser,
 } from './server/storage.ts';
-import { hasConfiguredGeminiKey, isWebSearchEnabled, normalizeAiError } from './server/ai/client.ts';
+import {
+  getGeminiClient,
+  hasConfiguredGeminiKey,
+  isWebSearchEnabled,
+  normalizeAiError,
+} from './server/ai/client.ts';
 import {
   assemblePreviewHtml,
   converseStream,
@@ -177,6 +184,7 @@ async function startServer() {
           image: imageProvider.isConnected(),
           imageModel: imageProvider.model,
           webSearch: isWebSearchEnabled(),
+          liveVoice: hasGeminiKey,
         },
       });
     } catch (err) {
@@ -194,6 +202,7 @@ async function startServer() {
           image: false,
           imageModel: imageProvider.model,
           webSearch: false,
+          liveVoice: false,
         },
       });
     }
@@ -556,6 +565,7 @@ async function startServer() {
         res.setHeader('Cache-Control', 'no-cache, no-transform');
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('X-Accel-Buffering', 'no');
+        req.socket?.setNoDelay?.(true);
         res.flushHeaders?.();
         res.write(': connected\n\n');
 
@@ -777,7 +787,19 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  // Pre-warm cached Gemini client object without making any external API call
+  if (hasConfiguredGeminiKey()) {
+    try {
+      getGeminiClient();
+    } catch {
+      // Non-fatal; health endpoint reports configuration accurately
+    }
+  }
+
+  const httpServer = http.createServer(app);
+  attachLiveWebSocketServer(httpServer, allowedOrigins);
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`PakMind.Ai server running on http://0.0.0.0:${PORT}`);
   });
 }

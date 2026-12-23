@@ -242,18 +242,17 @@ function buildAttempts(options: GenerationOptions): AttemptSpec[] {
     });
   }
 
-  // Fast primary attempt (skip delay if first attempt)
+  // Always keep FAST_MODEL (gemini-3.5-flash-lite) primary: consistently ~500-900ms TTFT
+  // without gemini-3.1-flash-lite's multi-second high-demand stalls.
   attempts.push({
     model: FAST_MODEL,
     thinkingLevel: primaryLevel,
     pauseMs: 0,
     withSearch: false,
   });
-
-  // Fast reliable fallback model (benchmarked ~581ms; avoids stalling on 504 DEADLINE_EXCEEDED)
   attempts.push({
     model: FALLBACK_MODEL,
-    thinkingLevel: ThinkingLevel.LOW,
+    thinkingLevel: primaryLevel,
     pauseMs: 0,
     withSearch: false,
   });
@@ -336,10 +335,25 @@ export async function generateFastStream(
       await delay(attempt.pauseMs, options.signal);
     }
 
+    const hasNextAttempt = i + 1 < attempts.length;
+    // Fast-fail only while waiting for the first token when a fallback model exists,
+    // so upstream demand spikes never stall a reply for 15-30+ seconds.
+    const attemptController = new AbortController();
+    let timedOutBeforeFirstToken = false;
+    const onExternalAbort = () => attemptController.abort();
+    options.signal?.addEventListener('abort', onExternalAbort, { once: true });
+    let firstTokenTimer: ReturnType<typeof setTimeout> | null = null;
+    if (hasNextAttempt && !attempt.withSearch) {
+      firstTokenTimer = setTimeout(() => {
+        timedOutBeforeFirstToken = true;
+        attemptController.abort();
+      }, 10_000);
+    }
+
     const mergedConfig = {
       ...params.config,
       thinkingConfig: { thinkingLevel: attempt.thinkingLevel },
-      abortSignal: options.signal,
+      abortSignal: attemptController.signal,
       ...(attempt.withSearch ? { tools: [{ googleSearch: {} }] } : {}),
     };
 
@@ -373,6 +387,10 @@ export async function generateFastStream(
         }
 
         if (textDelta) {
+          if (firstTokenTimer) {
+            clearTimeout(firstTokenTimer);
+            firstTokenTimer = null;
+          }
           fullText += textDelta;
           onChunk(textDelta);
         }
@@ -390,7 +408,7 @@ export async function generateFastStream(
 
       return { text: fullText, sources };
     } catch (err) {
-      lastErr = err;
+      lastErr = timedOutBeforeFirstToken ? new Error('Primary model first-token timeout') : err;
       if (options.signal?.aborted) {
         throw new AiServiceError('Request cancelled.', 499, 'ABORTED');
       }
@@ -401,12 +419,21 @@ export async function generateFastStream(
       if (attempt.withSearch) {
         continue;
       }
+      if (timedOutBeforeFirstToken && hasNextAttempt) {
+        continue;
+      }
       if (!isTransientOrSlow(err)) {
         throw normalizeAiError(err);
       }
       if (isQuotaOrTimeout(err) && i + 1 < attempts.length && attempts[i + 1].model === attempt.model) {
         continue;
       }
+    } finally {
+      if (firstTokenTimer) {
+        clearTimeout(firstTokenTimer);
+        firstTokenTimer = null;
+      }
+      options.signal?.removeEventListener('abort', onExternalAbort);
     }
   }
   throw normalizeAiError(lastErr);

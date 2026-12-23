@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
 import { ChatArea } from './components/ChatArea';
 import { InfoModal, type InfoModalTopic } from './components/InfoModal';
+import { LiveVoiceOverlay } from './components/LiveVoiceOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar, type WorkspaceView } from './components/Sidebar';
 import {
@@ -18,6 +19,7 @@ import {
   streamConversationTurn,
   upsertConversation,
 } from './lib/api';
+import { useLiveVoice } from './hooks/useLiveVoice';
 import type { VoiceSpeed } from './hooks/useVoiceCommand';
 import type {
   ChatMessage,
@@ -54,6 +56,30 @@ function safeRandomId(): string {
 
 function createFreshDraftId(): string {
   return `chat_${safeRandomId()}`;
+}
+
+function trimOutboundMessages(
+  messages: ChatMessage[]
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  const recent = messages
+    .filter((m) => typeof m.content === 'string' && m.content.trim().length > 0)
+    .slice(-12);
+  const totalChars = recent.reduce((sum, m) => sum + m.content.length, 0);
+  if (totalChars <= 18_000) {
+    return recent.map((m) => ({ role: m.role, content: m.content.trim() }));
+  }
+  const trimmed: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  let runningChars = 0;
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const m = recent[i];
+    const limit = i >= recent.length - 2 ? 8_000 : 1_500;
+    const raw = m.content.trim();
+    const content = raw.length > limit ? `${raw.slice(0, limit)}\n...[trimmed]` : raw;
+    if (runningChars + content.length > 18_000 && trimmed.length >= 2) break;
+    trimmed.unshift({ role: m.role, content });
+    runningChars += content.length;
+  }
+  return trimmed;
 }
 
 function getInitialTheme(): 'dark' | 'light' {
@@ -148,6 +174,8 @@ export default function App() {
   const [loadingStatus, setLoadingStatus] = useState<string | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
 
+  const liveVoice = useLiveVoice();
+
   const conversationsRef = useRef<Conversation[]>(conversations);
   conversationsRef.current = conversations;
   const userRef = useRef<UserProfile | null>(user);
@@ -199,22 +227,21 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const syncBackend = async () => {
-      try {
-        const health = await fetchHealth();
-        if (active) setCapabilities(health.capabilities);
-      } catch {
-        // Keep app usable even if backend or Gemini API is temporarily unavailable
+      const [healthRes, meRes] = await Promise.allSettled([fetchHealth(), fetchCurrentUser()]);
+      if (!active) return;
+      if (healthRes.status === 'fulfilled') {
+        setCapabilities(healthRes.value.capabilities);
       }
-      try {
-        const me = await fetchCurrentUser();
-        if (!active) return;
-        setUser(me.user);
-        if (me.user) {
-          const res = await listConversations();
-          if (active) setConversations(res.conversations);
+      if (meRes.status === 'fulfilled') {
+        setUser(meRes.value.user);
+        if (meRes.value.user) {
+          try {
+            const res = await listConversations();
+            if (active) setConversations(res.conversations);
+          } catch {
+            // keep guest local conversations
+          }
         }
-      } catch {
-        // keep guest local conversations
       }
     };
 
@@ -338,10 +365,7 @@ export default function App() {
     try {
       await streamConversationTurn(
         {
-          messages: updatedConv.messages.map((m) => ({
-            role: m.role,
-            content: m.content,
-          })),
+          messages: trimOutboundMessages(updatedConv.messages),
           file: attachedFile,
         },
         {
@@ -353,7 +377,10 @@ export default function App() {
           onDelta: (chunk) => {
             setLoadingStatus(null);
             streamedText += chunk;
-            if (rafId === null) {
+            if (!addedStreamBubble) {
+              // Render the very first token immediately without waiting for the next animation frame
+              flushStreamFrame();
+            } else if (rafId === null) {
               rafId = requestAnimationFrame(flushStreamFrame);
             }
           },
@@ -389,8 +416,24 @@ export default function App() {
             };
 
             setConversations((prev) => {
+              const latest = prev.find((c) => c.id === targetConvId);
+              const mergedMessages = finalConv.messages.map((msg) => {
+                if (!msg.attachment || msg.attachment.previewDataUrl) return msg;
+                const withPreview = latest?.messages.find((lm) => lm.id === msg.id);
+                if (withPreview?.attachment?.previewDataUrl) {
+                  return {
+                    ...msg,
+                    attachment: {
+                      ...msg.attachment,
+                      previewDataUrl: withPreview.attachment.previewDataUrl,
+                    },
+                  };
+                }
+                return msg;
+              });
+              const mergedFinal: Conversation = { ...finalConv, messages: mergedMessages };
               const filtered = prev.filter((c) => c.id !== targetConvId);
-              const next = [finalConv, ...filtered];
+              const next = [mergedFinal, ...filtered];
               syncToGuestStorage(next, latestUser);
               return next;
             });
@@ -489,21 +532,20 @@ export default function App() {
     const existing = conversationsRef.current.find((c) => c.id === targetConvId);
     const now = new Date().toISOString();
 
+    const userMsgId = safeRandomId();
+    const imageUpload = attachedFile ? isImageFile(attachedFile) : false;
     let attachmentMeta: FileAttachmentMeta | undefined;
     if (attachedFile) {
-      const imageUpload = isImageFile(attachedFile);
-      const previewDataUrl = imageUpload ? await createImagePreviewDataUrl(attachedFile) : undefined;
       attachmentMeta = {
         filename: attachedFile.name,
         fileSizeBytes: attachedFile.size,
         kind: imageUpload ? 'image' : 'pdf',
         mimeType: attachedFile.type || (imageUpload ? 'image/jpeg' : 'application/pdf'),
-        previewDataUrl,
       };
     }
 
     const userMsg: ChatMessage = {
-      id: safeRandomId(),
+      id: userMsgId,
       role: 'user',
       content: text,
       timestamp: now,
@@ -526,13 +568,33 @@ export default function App() {
           updatedAt: now,
         };
 
-    // Immediately show user's message and save conversation in history
+    // Immediately show user's message and start streaming request without blocking on preview encoding
     setConversations((prev) => {
       const filtered = prev.filter((c) => c.id !== targetConvId);
       const next = [baseConv, ...filtered];
       syncToGuestStorage(next, user);
       return next;
     });
+
+    if (attachedFile && imageUpload) {
+      void createImagePreviewDataUrl(attachedFile).then((previewDataUrl) => {
+        if (!previewDataUrl) return;
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === targetConvId
+              ? {
+                  ...c,
+                  messages: c.messages.map((m) =>
+                    m.id === userMsgId && m.attachment
+                      ? { ...m, attachment: { ...m.attachment, previewDataUrl } }
+                      : m
+                  ),
+                }
+              : c
+          )
+        );
+      });
+    }
 
     if (attachedFile) {
       lastAttachmentRef.current.set(targetConvId, attachedFile);
@@ -813,7 +875,10 @@ export default function App() {
         onStopGenerating={handleStopGenerating}
         onRegenerateLast={handleRegenerateLast}
         onEditUserMessage={handleEditUserMessage}
+        onStartLiveVoice={() => void liveVoice.startSession()}
       />
+
+      <LiveVoiceOverlay controller={liveVoice} />
 
       <InfoModal topic={infoTopic} onClose={() => setInfoTopic(null)} />
 

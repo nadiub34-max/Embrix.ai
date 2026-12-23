@@ -41,7 +41,7 @@ const IMAGE_TIMEOUT_MS = 60_000;
 const STREAM_IDLE_TIMEOUT_MS = 45_000;
 const STREAM_MAX_DURATION_MS = 180_000;
 const MAX_RETRY_ATTEMPTS = 3;
-const BASE_RETRY_DELAY_MS = 600;
+const BASE_RETRY_DELAY_MS = 350;
 
 export type RetryCallback = (attempt: number, maxAttempts: number, error: ApiClientError) => void;
 
@@ -195,8 +195,8 @@ function formatExhaustedRetryError(err: ApiClientError, attemptsMade: number): A
 
 function getBackoffDelayMs(attemptNumber: number): number {
   const exponential = BASE_RETRY_DELAY_MS * Math.pow(2, Math.max(0, attemptNumber - 1));
-  const jitter = Math.floor(Math.random() * 250);
-  return Math.min(4_000, exponential + jitter);
+  const jitter = Math.floor(Math.random() * 120);
+  return Math.min(2_500, exponential + jitter);
 }
 
 function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
@@ -471,7 +471,7 @@ export async function sendConversationTurn(
   const retryConfig = {
     maxAttempts: options?.maxAttempts ?? MAX_RETRY_ATTEMPTS,
     onRetry: options?.onRetry,
-    allowQuotaRetry: true,
+    allowQuotaRetry: false,
   };
   if (attached) {
     const formData = new FormData();
@@ -808,12 +808,12 @@ export async function streamConversationTurn(
       return;
     } catch (err) {
       const apiErr = classifyNetworkFailure(err, linked.didTimeout());
-      // Never retry once partial text has been streamed (avoids duplicated text)
+      // Never retry once partial text has been streamed (avoids duplicated text) or on quota limits
       const canRetry =
         !receivedAnyDelta &&
         attempt < maxAttempts &&
         !options?.signal?.aborted &&
-        isRetryableError(apiErr, true);
+        isRetryableError(apiErr, false);
       if (!canRetry) {
         throw formatExhaustedRetryError(apiErr, attempt);
       }

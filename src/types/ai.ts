@@ -9,6 +9,7 @@ export interface ToolCapabilityStatus {
   pdf: boolean;
   image: boolean;
   webSearch?: boolean;
+  liveVoice?: boolean;
   imageModel?: string;
 }
 

@@ -17,8 +17,8 @@ import type {
   WebsiteArtifact,
 } from '../../../src/types/ai.ts';
 
-const MAX_CONTEXT_TURNS = 16;
-const MAX_CONTEXT_CHARS = 24_000;
+const MAX_CONTEXT_TURNS = 12;
+const MAX_CONTEXT_CHARS = 18_000;
 
 function bytesToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000;
@@ -72,7 +72,7 @@ function trimConversationHistory(messages: ChatTurnInput[]): ChatTurnInput[] {
   for (let i = recent.length - 1; i >= 0; i -= 1) {
     const turn = recent[i];
     const isLatestTwo = i >= recent.length - 2;
-    const perTurnLimit = isLatestTwo ? 10_000 : 1_800;
+    const perTurnLimit = isLatestTwo ? 8_000 : 1_500;
     const content =
       turn.content.length > perTurnLimit
         ? `${turn.content.slice(0, perTurnLimit)}\n...[trimmed for speed]`
@@ -420,8 +420,10 @@ async function prepareAttachmentPart(
   const uploadedName = uploaded.name;
   let activeFile = uploaded;
   let waited = 0;
+  const pollDelaysMs = [350, 600, 900, 1000];
   while (activeFile.state === 'PROCESSING' && waited < 10) {
-    await new Promise((r) => setTimeout(r, 1000));
+    const delayMs = pollDelaysMs[Math.min(waited, pollDelaysMs.length - 1)];
+    await new Promise((r) => setTimeout(r, delayMs));
     activeFile = await ai.files.get({ name: uploadedName });
     waited += 1;
   }
@@ -687,15 +689,56 @@ export async function converseStream(
       return;
     }
 
-    if (routedTool === 'thumbnail' || routedTool === 'image' || routedTool === 'pdf') {
+    if (routedTool === 'pdf') {
       callbacks.onMeta({ routedTool, suggestedTitle });
-      if (routedTool === 'thumbnail') {
-        callbacks.onDelta('Designing your 1280×720 thumbnail...');
-      } else if (routedTool === 'image') {
-        callbacks.onDelta('Generating image with Gemini...');
-      }
-      const res = await converseWithAssistant(params);
-      callbacks.onDone(res);
+      callbacks.onDone({
+        reply:
+          'Please attach a PDF (up to **25 MB**) or an image (**JPG, PNG, WEBP**) using the **paperclip button** at the bottom, then send your question.',
+        routedTool: 'pdf',
+        suggestedTitle,
+      });
+      return;
+    }
+
+    if (routedTool === 'thumbnail') {
+      callbacks.onMeta({ routedTool, suggestedTitle });
+      callbacks.onDelta('Designing your 1280×720 thumbnail...');
+      const thumbnail = await generateThumbnailArtifact(latestText, env, signal);
+      callbacks.onDone({
+        reply: `Here is your editable **1280×720 Thumbnail**. Click **Edit Text** to customize it or **Download PNG** to save it.`,
+        routedTool: 'thumbnail',
+        suggestedTitle: `Thumbnail: ${thumbnail.headline}`.slice(0, 48),
+        thumbnail,
+      });
+      return;
+    }
+
+    if (routedTool === 'image') {
+      callbacks.onMeta({ routedTool, suggestedTitle });
+      callbacks.onDelta('Generating image with Gemini...');
+      const imageResult = await imageProvider.generate(
+        {
+          prompt: latestText,
+          style: 'Natural',
+          aspectRatio: '1:1',
+        },
+        env
+      );
+      callbacks.onDone(
+        !imageResult.connected || !imageResult.imageDataUrl
+          ? {
+              reply: `**Image Generation Unavailable**\n\n${imageResult.message || 'Could not generate an image with the current API key.'}`,
+              routedTool: 'image',
+              suggestedTitle,
+              image: imageResult,
+            }
+          : {
+              reply: `Generated with **${imageResult.model || 'Gemini'}** for: *"${latestText}"*`,
+              routedTool: 'image',
+              suggestedTitle,
+              image: imageResult,
+            }
+      );
       return;
     }
 
