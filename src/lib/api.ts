@@ -39,6 +39,7 @@ const REQUEST_TIMEOUT_MS = 25_000;
 const CONVERSE_TIMEOUT_MS = 75_000;
 const IMAGE_TIMEOUT_MS = 60_000;
 const STREAM_IDLE_TIMEOUT_MS = 45_000;
+const STREAM_MAX_DURATION_MS = 180_000;
 const MAX_RETRY_ATTEMPTS = 3;
 const BASE_RETRY_DELAY_MS = 600;
 
@@ -373,11 +374,17 @@ async function requestJson<T>(
 }
 
 export async function fetchHealth(): Promise<{ ok: boolean; capabilities: ToolCapabilityStatus }> {
-  return requestJson('/api/health', {}, 10_000, { maxAttempts: MAX_RETRY_ATTEMPTS, allowQuotaRetry: false });
+  return requestJson('/api/health', { cache: 'no-store' }, 10_000, {
+    maxAttempts: MAX_RETRY_ATTEMPTS,
+    allowQuotaRetry: false,
+  });
 }
 
 export async function fetchCurrentUser(): Promise<{ user: UserProfile | null }> {
-  return requestJson('/api/auth/me', {}, 10_000, { maxAttempts: 2, allowQuotaRetry: false });
+  return requestJson('/api/auth/me', { cache: 'no-store' }, 10_000, {
+    maxAttempts: 2,
+    allowQuotaRetry: false,
+  });
 }
 
 export async function signUp(input: {
@@ -644,6 +651,7 @@ export async function streamConversationTurn(
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const linked = createLinkedController(options?.signal, STREAM_IDLE_TIMEOUT_MS);
+    const streamStartedAt = Date.now();
     let receivedAnyDelta = false;
     let receivedDone = false;
     let receivedServerError = false;
@@ -744,7 +752,12 @@ export async function streamConversationTurn(
 
       try {
         while (true) {
-          linked.resetTimeout();
+          if (Date.now() - streamStartedAt > STREAM_MAX_DURATION_MS) {
+            throw new ApiClientError(
+              'The response took too long to finish. Partial text was kept—tap Retry to continue.',
+              { status: 504, code: 'TIMEOUT', category: 'timeout' }
+            );
+          }
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
@@ -753,6 +766,9 @@ export async function streamConversationTurn(
           while (boundary !== -1) {
             const rawEvent = buffer.slice(0, boundary);
             buffer = buffer.slice(boundary + 2);
+            if (rawEvent.includes('event:') || rawEvent.includes('data:')) {
+              linked.resetTimeout();
+            }
             processEventBlock(rawEvent);
             boundary = buffer.indexOf('\n\n');
           }
@@ -830,7 +846,15 @@ export function loadLocalConversations(): Conversation[] {
     const raw = localStorage.getItem(LOCAL_CHATS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is Conversation =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as Conversation).id === 'string' &&
+        typeof (item as Conversation).title === 'string' &&
+        Array.isArray((item as Conversation).messages)
+    );
   } catch {
     return [];
   }

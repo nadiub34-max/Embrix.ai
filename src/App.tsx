@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
 import { ChatArea } from './components/ChatArea';
+import { InfoModal, type InfoModalTopic } from './components/InfoModal';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar, type WorkspaceView } from './components/Sidebar';
 import {
@@ -40,8 +41,19 @@ const DEFAULT_CAPABILITIES: ToolCapabilityStatus = {
   imageModel: 'gemini-3.1-flash-lite-image',
 };
 
+function safeRandomId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch {
+    // fallback below
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 function createFreshDraftId(): string {
-  return `chat_${crypto.randomUUID()}`;
+  return `chat_${safeRandomId()}`;
 }
 
 function getInitialTheme(): 'dark' | 'light' {
@@ -125,9 +137,10 @@ export default function App() {
     createFreshDraftId()
   );
 
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
-  const [historyFocusCount, setHistoryFocusCount] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [infoTopic, setInfoTopic] = useState<InfoModalTopic | null>(null);
+  const [imageModeTrigger, setImageModeTrigger] = useState(0);
+  const [uploadTrigger, setUploadTrigger] = useState(0);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
 
@@ -158,7 +171,7 @@ export default function App() {
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#020806' : '#FFFFFF');
+      metaTheme.setAttribute('content', theme === 'dark' ? '#000000' : '#FFFFFF');
     }
   }, [theme]);
 
@@ -184,24 +197,36 @@ export default function App() {
   );
 
   useEffect(() => {
-    void (async () => {
+    let active = true;
+    const syncBackend = async () => {
       try {
         const health = await fetchHealth();
-        setCapabilities(health.capabilities);
+        if (active) setCapabilities(health.capabilities);
       } catch {
-        // keep defaults
+        // Keep app usable even if backend or Gemini API is temporarily unavailable
       }
       try {
         const me = await fetchCurrentUser();
+        if (!active) return;
         setUser(me.user);
         if (me.user) {
           const res = await listConversations();
-          setConversations(res.conversations);
+          if (active) setConversations(res.conversations);
         }
       } catch {
         // keep guest local conversations
       }
-    })();
+    };
+
+    void syncBackend();
+    const onOnline = () => {
+      void syncBackend();
+    };
+    window.addEventListener('online', onOnline);
+    return () => {
+      active = false;
+      window.removeEventListener('online', onOnline);
+    };
   }, []);
 
   const persistConversation = useCallback(
@@ -237,22 +262,20 @@ export default function App() {
     setActiveConversationId(id);
   };
 
-  const handleToggleSidebar = () => {
-    if (window.innerWidth < 768) {
-      setMobileSidebarOpen((v) => !v);
-    } else {
-      setDesktopSidebarOpen((v) => !v);
-    }
+  const handleGoHome = () => {
+    setChatError(null);
+    setActiveView('chat');
+    setActiveConversationId(createFreshDraftId());
   };
 
-  const handleOpenChatHistory = () => {
-    if (window.innerWidth < 768) {
-      setMobileSidebarOpen(true);
-    } else {
-      setDesktopSidebarOpen(true);
-    }
+  const handleTriggerGenerateImage = () => {
     setActiveView('chat');
-    setHistoryFocusCount((c) => c + 1);
+    setImageModeTrigger((c) => c + 1);
+  };
+
+  const handleTriggerUploadFile = () => {
+    setActiveView('chat');
+    setUploadTrigger((c) => c + 1);
   };
 
   const handleStopGenerating = useCallback(() => {
@@ -278,7 +301,7 @@ export default function App() {
     setLoadingStatus('Thinking...');
     setChatError(null);
 
-    const streamingMsgId = crypto.randomUUID();
+    const streamingMsgId = safeRandomId();
     let streamedText = '';
     let addedStreamBubble = false;
     let liveTitle = updatedConv.title;
@@ -448,7 +471,7 @@ export default function App() {
       setChatError(
         err instanceof Error && err.message
           ? err.message
-          : 'PakMind.Ai is temporarily unreachable. Your message is saved—please wait a moment and tap Retry.'
+          : 'PakMind AI is temporarily unreachable. Your message is saved—please wait a moment and tap Retry.'
       );
     } finally {
       if (rafId !== null) cancelAnimationFrame(rafId);
@@ -480,7 +503,7 @@ export default function App() {
     }
 
     const userMsg: ChatMessage = {
-      id: crypto.randomUUID(),
+      id: safeRandomId(),
       role: 'user',
       content: text,
       timestamp: now,
@@ -541,7 +564,7 @@ export default function App() {
     const now = new Date().toISOString();
 
     const userMsg: ChatMessage = {
-      id: crypto.randomUUID(),
+      id: safeRandomId(),
       role: 'user',
       content: `Generate image (${aspectRatio}): ${trimmed}`,
       timestamp: now,
@@ -581,7 +604,7 @@ export default function App() {
       );
 
       const aiMsg: ChatMessage = {
-        id: crypto.randomUUID(),
+        id: safeRandomId(),
         role: 'assistant',
         content: result.ok
           ? `Here is your generated image for "${trimmed}" (${aspectRatio}).`
@@ -750,42 +773,40 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-white text-zinc-900 dark:bg-[#020806] dark:text-[#ECFDF5]">
+    <div className="flex h-dvh w-full overflow-hidden bg-white text-zinc-900 dark:bg-[#000000] dark:text-[#F2F7F5]">
       <Sidebar
         conversations={conversations}
         activeConversationId={activeConversationId}
         activeView={activeView}
-        mobileOpen={mobileSidebarOpen}
-        desktopOpen={desktopSidebarOpen}
-        historyFocusCount={historyFocusCount}
+        isOpen={menuOpen}
         theme={theme}
         user={user}
-        onCloseMobile={() => setMobileSidebarOpen(false)}
+        onClose={() => setMenuOpen(false)}
+        onGoHome={handleGoHome}
         onNewChat={handleNewChat}
-        onOpenExplore={() => setActiveView('explore')}
-        onOpenHistoryFocus={() => setActiveView('chat')}
+        onGenerateImage={handleTriggerGenerateImage}
+        onUploadFile={handleTriggerUploadFile}
         onSelectConversation={handleSelectConversation}
         onRenameConversation={handleRenameConversation}
         onToggleSaveConversation={handleToggleSaveConversation}
         onDeleteConversation={handleDeleteConversation}
         onToggleTheme={handleToggleTheme}
         onOpenSettings={() => setSettingsModalOpen(true)}
+        onOpenInfo={(topic) => setInfoTopic(topic)}
         onOpenAuth={() => setAuthModalOpen(true)}
       />
 
       <ChatArea
         conversationId={activeConversationId}
-        conversationTitle={activeConversation?.title || 'New Chat'}
-        activeView={activeView}
         messages={activeMessages}
         isLoading={loadingChatId === activeConversationId}
         loadingStatus={loadingChatId === activeConversationId ? loadingStatus : null}
         error={chatError}
         voiceSpeed={voiceSpeed}
-        onToggleSidebar={handleToggleSidebar}
-        onOpenHistory={handleOpenChatHistory}
+        imageModeTrigger={imageModeTrigger}
+        uploadTrigger={uploadTrigger}
+        onOpenMenu={() => setMenuOpen(true)}
         onNewChat={handleNewChat}
-        onExitExplore={() => setActiveView('chat')}
         onOpenSettings={() => setSettingsModalOpen(true)}
         onSendMessage={handleSendMessage}
         onGenerateImage={handleGenerateImage}
@@ -793,6 +814,8 @@ export default function App() {
         onRegenerateLast={handleRegenerateLast}
         onEditUserMessage={handleEditUserMessage}
       />
+
+      <InfoModal topic={infoTopic} onClose={() => setInfoTopic(null)} />
 
       <AuthModal
         open={authModalOpen}

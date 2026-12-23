@@ -1,23 +1,18 @@
 import {
   AlertCircle,
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
-  AudioLines,
   Check,
-  Code2,
   Copy,
   Download,
   FileText,
-  History,
   Image as ImageIcon,
   Loader2,
   Menu,
   Mic,
-  MicOff,
-  PanelLeft,
   Paperclip,
   Pencil,
+  Plus,
   RotateCcw,
   Settings,
   Square,
@@ -26,12 +21,11 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useVoiceCommand, type VoiceSpeed } from '../hooks/useVoiceCommand';
 import type { ChatMessage } from '../types/ai';
 import { FormattedContent } from './FormattedContent';
 import { PakMindLogo } from './Logo';
-import type { WorkspaceView } from './Sidebar';
 import { ThumbnailCard } from './ThumbnailCard';
 import { WebsitePreviewCard } from './WebsitePreviewCard';
 
@@ -107,91 +101,6 @@ function downloadDataUrlImage(dataUrl: string, prompt: string) {
   document.body.removeChild(a);
 }
 
-interface ExplorePrompt {
-  id: string;
-  category: 'Writing' | 'Websites & Code' | 'Ideas' | 'Study Help' | 'Media & PDFs';
-  title: string;
-  summary: string;
-  prompt: string;
-  action?: 'upload' | 'image';
-}
-
-const EXPLORE_CATEGORIES = [
-  'All',
-  'Writing',
-  'Websites & Code',
-  'Ideas',
-  'Study Help',
-  'Media & PDFs',
-] as const;
-
-const EXPLORE_PROMPTS: ExplorePrompt[] = [
-  {
-    id: 'website-portfolio',
-    category: 'Websites & Code',
-    title: 'Build a Portfolio Website',
-    summary: 'Responsive HTML, CSS & JavaScript page with live preview and ZIP download.',
-    prompt:
-      'Create a modern minimalist developer portfolio website with dark mode, project grid, and contact form.',
-  },
-  {
-    id: 'debug-async',
-    category: 'Websites & Code',
-    title: 'Debug Async JavaScript',
-    summary: 'Find race conditions, unhandled promises, and clean up API error handling.',
-    prompt:
-      'Show me common JavaScript async/await bugs and how to fix them with clean try/catch examples.',
-  },
-  {
-    id: 'short-story',
-    category: 'Writing',
-    title: 'Draft a Short Story',
-    summary: 'Original scene in English, Urdu, or Roman Urdu with crisp dialogue.',
-    prompt:
-      'Write a compelling 350-word story set in Lahore on a rainy evening near a quiet chai stall.',
-  },
-  {
-    id: 'proposal',
-    category: 'Writing',
-    title: 'Client Business Proposal',
-    summary: 'Structured scope, timeline, deliverables, and clear next steps.',
-    prompt:
-      'Write a concise, professional freelance web design proposal for a local cafe in Islamabad.',
-  },
-  {
-    id: 'startup-ideas',
-    category: 'Ideas',
-    title: 'Weekend Project Ideas',
-    summary: 'Practical software and content ideas tailored to real user needs.',
-    prompt:
-      'Brainstorm 5 useful web tool ideas for Pakistani students and freelancers with simple MVP scopes.',
-  },
-  {
-    id: 'study-plan',
-    category: 'Study Help',
-    title: '7-Day Study Roadmap',
-    summary: 'Focused daily milestones with active recall and quick self-tests.',
-    prompt:
-      'Build a realistic 7-day study plan to learn Python fundamentals from scratch in 1 hour a day.',
-  },
-  {
-    id: 'image-gen',
-    category: 'Media & PDFs',
-    title: 'Generate an AI Image',
-    summary: 'Describe any scene and generate a real image with Gemini.',
-    prompt: '',
-    action: 'image',
-  },
-  {
-    id: 'pdf-summary',
-    category: 'Media & PDFs',
-    title: 'Analyze a PDF or Image',
-    summary: 'Upload PDFs (up to 25 MB) or JPG, PNG, WEBP images for instant analysis.',
-    prompt: '',
-    action: 'upload',
-  },
-];
-
 interface ResilientImageProps {
   src: string;
   alt: string;
@@ -204,7 +113,7 @@ function ResilientImage({ src, alt, className, onClick }: ResilientImageProps) {
 
   if (failed) {
     return (
-      <div className="flex min-h-[140px] w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#0B1714] to-[#060C0B] px-4 py-6 text-center text-xs text-[#8AB0A5]">
+      <div className="flex min-h-[140px] w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#0D1A15] to-[#050A08] px-4 py-6 text-center text-xs text-[#8FB5A6]">
         <ImageIcon className="h-6 w-6 opacity-70" />
         <span className="max-w-[260px] truncate">{alt || 'Image preview unavailable'}</span>
       </div>
@@ -223,6 +132,65 @@ function ResilientImage({ src, alt, className, onClick }: ResilientImageProps) {
   );
 }
 
+function DecorativeWaves() {
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 overflow-hidden"
+      aria-hidden="true"
+    >
+      <svg
+        viewBox="0 0 1440 520"
+        preserveAspectRatio="none"
+        className="pakmind-wave-drift absolute -bottom-10 left-0 h-[55%] w-[108%] text-[#00C878] opacity-[0.11] dark:opacity-[0.16]"
+      >
+        <path
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          d="M-60,300 C220,160 440,420 760,260 C1080,100 1260,340 1520,210"
+        />
+        <path
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.2"
+          opacity="0.7"
+          d="M-60,350 C260,220 500,450 820,310 C1120,170 1290,390 1520,270"
+        />
+        <path
+          fill="url(#waveFill1)"
+          d="M-60,390 C280,250 540,460 880,320 C1140,210 1320,380 1520,290 L1520,560 L-60,560 Z"
+        />
+        <defs>
+          <linearGradient id="waveFill1" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+      </svg>
+
+      <svg
+        viewBox="0 0 1440 420"
+        preserveAspectRatio="none"
+        className="pakmind-wave-drift-slow absolute top-[6%] -left-[4%] h-[42%] w-[108%] text-[#00C878] opacity-[0.07] dark:opacity-[0.1]"
+      >
+        <path
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.2"
+          d="M-60,180 C280,60 560,280 880,150 C1160,40 1320,210 1520,120"
+        />
+        <path
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1"
+          opacity="0.6"
+          d="M-60,235 C300,115 620,310 920,195 C1180,95 1340,255 1520,175"
+        />
+      </svg>
+    </div>
+  );
+}
+
 interface LightboxState {
   src: string;
   alt: string;
@@ -231,17 +199,15 @@ interface LightboxState {
 
 interface ChatAreaProps {
   conversationId: string;
-  conversationTitle: string;
-  activeView: WorkspaceView;
   messages: ChatMessage[];
   isLoading: boolean;
   loadingStatus?: string | null;
   error: string | null;
   voiceSpeed: VoiceSpeed;
-  onToggleSidebar: () => void;
-  onOpenHistory: () => void;
+  imageModeTrigger?: number;
+  uploadTrigger?: number;
+  onOpenMenu: () => void;
   onNewChat: () => void;
-  onExitExplore: () => void;
   onOpenSettings: () => void;
   onSendMessage: (text: string, file?: File | null) => Promise<void>;
   onGenerateImage: (prompt: string, aspectRatio: AspectRatioOption) => Promise<void>;
@@ -250,21 +216,19 @@ interface ChatAreaProps {
   onEditUserMessage: (messageId: string, newText: string) => Promise<void>;
 }
 
-const VOICE_BAR_DELAYS = ['0ms', '140ms', '280ms', '180ms', '80ms'];
+const VOICE_BAR_DELAYS = ['0ms', '130ms', '260ms', '160ms', '70ms'];
 
 export function ChatArea({
   conversationId,
-  conversationTitle,
-  activeView,
   messages,
   isLoading,
   loadingStatus,
   error,
   voiceSpeed,
-  onToggleSidebar,
-  onOpenHistory,
+  imageModeTrigger = 0,
+  uploadTrigger = 0,
+  onOpenMenu,
   onNewChat,
-  onExitExplore,
   onOpenSettings,
   onSendMessage,
   onGenerateImage,
@@ -284,8 +248,7 @@ export function ChatArea({
   const [editDraft, setEditDraft] = useState('');
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
-  const [exploreCategory, setExploreCategory] =
-    useState<(typeof EXPLORE_CATEGORIES)[number]>('All');
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -293,58 +256,25 @@ export function ChatArea({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
   const submittingRef = useRef(false);
-  const isLoadingRef = useRef(isLoading);
-  isLoadingRef.current = isLoading;
-  const lastTurnWasVoiceRef = useRef(false);
-  const prevLoadingRef = useRef(false);
-  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const inputRef = useRef(input);
+  inputRef.current = input;
 
+  // Real browser speech-to-text dictation directly into the message input
   const voice = useVoiceCommand({
     voiceSpeed,
-    onCommand: (spokenText) => {
-      const trimmed = spokenText.trim();
-      if (!trimmed || isLoadingRef.current || submittingRef.current) return;
-      if (activeView === 'explore') {
-        onExitExplore();
-      }
-      lastTurnWasVoiceRef.current = true;
-      submittingRef.current = true;
-      void onSendMessage(trimmed).finally(() => {
-        submittingRef.current = false;
-      });
+    getCurrentInput: () => inputRef.current,
+    onTranscriptChange: (mergedText) => {
+      setInput(mergedText);
     },
   });
 
-  const { speak: speakReply, isSpeaking: isVoiceSpeaking } = voice;
-
-  // Automatically read the assistant reply aloud when the turn started via voice
   useEffect(() => {
-    const finishedTurn = prevLoadingRef.current && !isLoading;
-    prevLoadingRef.current = isLoading;
-    if (!finishedTurn) return;
-
-    if (lastTurnWasVoiceRef.current) {
-      lastTurnWasVoiceRef.current = false;
-      const last = messages[messages.length - 1];
-      if (last && last.role === 'assistant' && last.content.trim() && !error) {
-        setSpeakingMsgId(last.id);
-        speakReply(last.content);
-      }
-    }
-  }, [isLoading, messages, error, speakReply]);
-
-  useEffect(() => {
-    if (!isVoiceSpeaking) {
+    if (!voice.isSpeaking) {
       setSpeakingMsgId(null);
     }
-  }, [isVoiceSpeaking]);
+  }, [voice.isSpeaking]);
 
-  const filteredExplore = useMemo(() => {
-    if (exploreCategory === 'All') return EXPLORE_PROMPTS;
-    return EXPLORE_PROMPTS.filter((item) => item.category === exploreCategory);
-  }, [exploreCategory]);
-
-  // Clean up object URLs on change or unmount (prevents memory leaks on Android Chrome)
+  // Clean up object URLs on change or unmount
   useEffect(() => {
     return () => {
       if (previewUrl) {
@@ -373,22 +303,37 @@ export function ChatArea({
     setAttachError(null);
   };
 
-  // Reset draft & focus cleanly when switching to or creating a new chat
+  // Trigger image mode when selected from hamburger menu
+  useEffect(() => {
+    if (imageModeTrigger > 0) {
+      clearAttachment();
+      setImageMode(true);
+      window.setTimeout(() => {
+        textareaRef.current?.focus();
+      }, 60);
+    }
+  }, [imageModeTrigger]);
+
+  // Trigger file picker when selected from hamburger menu
+  useEffect(() => {
+    if (uploadTrigger > 0) {
+      fileInputRef.current?.click();
+    }
+  }, [uploadTrigger]);
+
+  // Reset draft cleanly when switching to or creating a new chat
   useEffect(() => {
     setEditingMsgId(null);
     clearAttachment();
     setImageMode(false);
-    if (messages.length === 0 && activeView === 'chat') {
+    if (voice.isRecording) {
+      voice.stopRecording();
+    }
+    if (messages.length === 0) {
       setInput('');
-      // Avoid popping keyboard automatically on mobile phones; focus gently on desktop
-      if (window.innerWidth >= 768) {
-        const timer = window.setTimeout(() => {
-          textareaRef.current?.focus();
-        }, 25);
-        return () => window.clearTimeout(timer);
-      }
     }
     return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId]);
 
   const lastMessage = messages[messages.length - 1];
@@ -398,12 +343,12 @@ export function ChatArea({
   );
 
   useEffect(() => {
-    if (activeView !== 'chat' || !isNearBottomRef.current) return;
+    if (!isNearBottomRef.current) return;
     messagesEndRef.current?.scrollIntoView({
       behavior: isLoading ? 'auto' : 'smooth',
       block: 'end',
     });
-  }, [messages.length, lastMessageContent, hasLastArtifact, isLoading, activeView]);
+  }, [messages.length, lastMessageContent, hasLastArtifact, isLoading]);
 
   const handleScroll = () => {
     const el = scrollContainerRef.current;
@@ -444,9 +389,6 @@ export function ChatArea({
       return result.kind === 'image' ? URL.createObjectURL(file) : null;
     });
 
-    if (activeView === 'explore') {
-      onExitExplore();
-    }
     window.setTimeout(() => {
       textareaRef.current?.focus();
     }, 30);
@@ -455,9 +397,6 @@ export function ChatArea({
   const activateImageMode = () => {
     clearAttachment();
     setImageMode(true);
-    if (activeView === 'explore') {
-      onExitExplore();
-    }
     window.setTimeout(() => {
       textareaRef.current?.focus();
     }, 30);
@@ -466,6 +405,10 @@ export function ChatArea({
   const submitCurrent = async () => {
     const trimmed = input.trim();
     if (isLoading || submittingRef.current) return;
+
+    if (voice.isRecording) {
+      voice.stopRecording();
+    }
 
     if (imageMode) {
       if (!trimmed) return;
@@ -502,26 +445,6 @@ export function ChatArea({
     await submitCurrent();
   };
 
-  const handleMicButtonClick = () => {
-    if (voice.isSpeaking) {
-      voice.stopSpeaking();
-    } else if (voice.mode === 'listening') {
-      voice.stopListening();
-    } else {
-      void voice.startDirectListening();
-    }
-  };
-
-  const handleOrbTap = () => {
-    if (voice.isSpeaking) {
-      voice.stopSpeaking();
-    } else if (voice.mode === 'listening' || voice.mode === 'standby') {
-      voice.stopListening();
-    } else {
-      void voice.startDirectListening();
-    }
-  };
-
   const handleCopy = async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -537,259 +460,114 @@ export function ChatArea({
 
   const quickActions = [
     {
-      id: 'voice-command',
-      label: 'Voice Command',
-      description: 'Say "Hello"',
-      icon: Mic,
+      id: 'new-chat',
+      label: 'New Chat',
+      description: 'Start a fresh conversation',
+      icon: Plus,
       onClick: () => {
-        void voice.toggleWakeWord();
+        onNewChat();
+        window.setTimeout(() => {
+          textareaRef.current?.focus();
+        }, 40);
       },
+    },
+    {
+      id: 'generate-image',
+      label: 'Generate Image',
+      description: 'Create visuals from a prompt',
+      icon: ImageIcon,
+      onClick: activateImageMode,
     },
     {
       id: 'upload-file',
       label: 'Upload File',
-      description: 'Images or PDFs up to 25 MB',
+      description: 'PDFs up to 25 MB or images',
       icon: Upload,
       onClick: () => fileInputRef.current?.click(),
     },
-    {
-      id: 'chat-history',
-      label: 'Chat History',
-      description: 'Browse past chats',
-      icon: History,
-      onClick: onOpenHistory,
-    },
-    {
-      id: 'create-visual',
-      label: 'Create Visual',
-      description: 'Generate an image',
-      icon: ImageIcon,
-      onClick: activateImageMode,
-    },
   ];
 
-  const isVoiceBarVisible = voice.mode !== 'idle';
-  const orbState: 'idle' | 'standby' | 'listening' | 'speaking' = voice.isSpeaking
-    ? 'speaking'
-    : voice.mode === 'listening'
-      ? 'listening'
-      : voice.mode === 'standby'
-        ? 'standby'
-        : 'idle';
+  const isHomeScreen = messages.length === 0;
 
   return (
-    <div className="relative flex min-w-0 flex-1 flex-col bg-white text-zinc-900 dark:bg-[#020806] dark:text-[#ECFDF5]">
-      {/* Compact Top Navigation: Hamburger left, Logo+Brand, Settings right, thin green divider */}
-      <header className="relative z-20 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-emerald-600/20 bg-white/95 px-2 backdrop-blur-md dark:border-[#00C982]/20 dark:bg-[#020806]/92 sm:px-4">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            aria-label="Toggle menu"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-zinc-700 transition-colors hover:bg-emerald-50 hover:text-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C982] dark:text-[#BCE7D6] dark:hover:bg-[#0A1D15] dark:hover:text-[#00C982]"
-          >
-            <Menu className="h-5 w-5 md:hidden" />
-            <PanelLeft className="hidden h-5 w-5 md:block" />
-          </button>
+    <div className="relative flex min-w-0 flex-1 flex-col bg-white text-zinc-900 dark:bg-[#000000] dark:text-[#F2F7F5]">
+      {/* Top Header: Hamburger Left | Logo + PakMind AI Center | Settings Right */}
+      <header className="relative z-20 grid h-14 shrink-0 grid-cols-[44px_1fr_44px] items-center gap-2 border-b border-zinc-200/80 bg-white/90 px-2.5 backdrop-blur-md dark:border-[#00C878]/14 dark:bg-[#000000]/88 sm:px-4">
+        <button
+          type="button"
+          onClick={onOpenMenu}
+          aria-label="Open menu"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C878] dark:text-[#D5EAE2] dark:hover:bg-[#10201A] dark:hover:text-[#00C878]"
+        >
+          <Menu className="h-5 w-5" />
+        </button>
 
+        <div className="flex min-w-0 items-center justify-center">
           <button
             type="button"
             onClick={onNewChat}
-            className="hidden items-center gap-2 rounded-xl px-1.5 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C982] md:flex"
+            className="inline-flex items-center gap-2 rounded-xl px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C878]"
           >
-            <PakMindLogo size={24} />
-            <span className="font-display text-[15px] font-semibold tracking-tight whitespace-nowrap text-zinc-900 dark:text-[#ECFDF5]">
-              PakMind<span className="text-[#15803D] dark:text-[#00C982]">.Ai</span>
+            <PakMindLogo size={26} />
+            <span className="font-display text-[15px] font-semibold tracking-tight whitespace-nowrap text-zinc-900 dark:text-[#F2F7F5]">
+              PakMind <span className="text-[#008F57] dark:text-[#00C878]">AI</span>
             </span>
           </button>
-
-          {messages.length > 0 && activeView === 'chat' && (
-            <span className="hidden max-w-[260px] truncate border-l border-emerald-600/20 pl-2.5 text-xs font-medium text-zinc-500 dark:border-[#00C982]/20 dark:text-[#86B8A5] lg:inline">
-              {conversationTitle}
-            </span>
-          )}
         </div>
 
-        {/* Centered Brand Mark on Mobile */}
         <button
           type="button"
-          onClick={onNewChat}
-          className="flex min-w-0 items-center gap-2 rounded-xl px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C982] md:hidden"
+          onClick={onOpenSettings}
+          aria-label="Open settings"
+          title="Settings"
+          className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C878] dark:text-[#D5EAE2] dark:hover:bg-[#10201A] dark:hover:text-[#00C878]"
         >
-          <PakMindLogo size={26} />
-          <span className="font-display text-[15px] font-semibold tracking-tight whitespace-nowrap text-zinc-900 dark:text-[#ECFDF5]">
-            PakMind<span className="text-[#15803D] dark:text-[#00C982]">.Ai</span>
-          </span>
+          <Settings className="h-[19px] w-[19px]" />
         </button>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {activeView === 'explore' && (
-            <button
-              type="button"
-              onClick={onExitExplore}
-              aria-label="Back to Chat"
-              className="hidden min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-600/25 bg-emerald-50/70 px-3 text-xs font-medium whitespace-nowrap text-emerald-800 transition-colors hover:bg-emerald-100/70 dark:border-[#00C982]/25 dark:bg-[#071811] dark:text-[#A7F3D0] dark:hover:bg-[#0D261C] sm:inline-flex"
-            >
-              <ArrowLeft className="h-3.5 w-3.5 text-[#15803D] dark:text-[#00C982]" />
-              <span>Back to Chat</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="Open settings"
-            title="Settings"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-zinc-700 transition-colors hover:bg-emerald-50 hover:text-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C982] dark:text-[#BCE7D6] dark:hover:bg-[#0A1D15] dark:hover:text-[#00C982]"
-          >
-            <Settings className="h-[19px] w-[19px]" />
-          </button>
-        </div>
       </header>
 
-      {/* Main Scrollable Chat Viewport */}
+      {/* Main Scrollable Viewport */}
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className={`relative flex-1 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-6 sm:py-6 ${
-          messages.length === 0 && activeView === 'chat' ? 'pakmind-welcome-wash' : ''
+        className={`relative flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6 sm:py-8 ${
+          isHomeScreen ? 'pakmind-ambient-glow' : ''
         }`}
       >
-        {activeView === 'explore' ? (
-          <div className="mx-auto w-full max-w-4xl py-2 sm:py-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="max-w-2xl">
-                <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-900 dark:text-[#ECFDF5] sm:text-3xl [text-wrap:balance]">
-                  Explore what PakMind.Ai can do
-                </h1>
-                <p className="mt-1.5 text-sm text-zinc-600 dark:text-[#86B8A5]">
-                  Tap any card to start a real conversation powered by Google Gemini.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onExitExplore}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-600/25 bg-emerald-50/70 px-3 text-xs font-medium text-emerald-800 dark:border-[#00C982]/25 dark:bg-[#071811] dark:text-[#A7F3D0] sm:hidden"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Back</span>
-              </button>
-            </div>
+        {isHomeScreen && <DecorativeWaves />}
 
-            <div className="mt-5 flex flex-wrap items-center gap-1.5">
-              {EXPLORE_CATEGORIES.map((category) => {
-                const active = exploreCategory === category;
-                return (
-                  <button
-                    key={category}
-                    type="button"
-                    onClick={() => setExploreCategory(category)}
-                    className={`min-h-[38px] rounded-xl px-3.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                      active
-                        ? 'bg-[#15803D] text-white dark:bg-[#00C982] dark:text-[#020806]'
-                        : 'border border-emerald-600/20 bg-emerald-50/40 text-zinc-700 hover:border-[#00C982]/60 dark:border-[#00C982]/20 dark:bg-[#06110D] dark:text-[#C4EFE0] dark:hover:border-[#00C982]/50'
-                    }`}
-                  >
-                    {category}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {filteredExplore.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    if (item.action === 'upload') {
-                      onExitExplore();
-                      fileInputRef.current?.click();
-                    } else if (item.action === 'image') {
-                      activateImageMode();
-                    } else {
-                      void onSendMessage(item.prompt);
-                    }
-                  }}
-                  className="group flex min-h-[108px] flex-col items-start justify-between rounded-2xl border border-emerald-600/20 bg-white p-4 text-left transition-colors hover:border-[#00C982]/60 hover:bg-emerald-50/30 dark:border-[#00C982]/20 dark:bg-[#06110D] dark:hover:border-[#00C982]/55 dark:hover:bg-[#0A1A13]"
-                >
-                  <div>
-                    <div className="text-[11px] font-medium text-[#15803D] dark:text-[#00C982]">
-                      {item.category}
-                    </div>
-                    <h2 className="mt-1 font-display text-[15px] font-semibold text-zinc-900 dark:text-[#ECFDF5]">
-                      {item.title}
-                    </h2>
-                    <p className="mt-1 text-xs leading-relaxed text-zinc-600 dark:text-[#86B8A5]">
-                      {item.summary}
-                    </p>
-                  </div>
-                  <span className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 transition-colors group-hover:text-[#15803D] dark:text-[#78AA98] dark:group-hover:text-[#00C982]">
-                    {item.action === 'upload' ? (
-                      <>
-                        <Paperclip className="h-3.5 w-3.5" />
-                        <span>Upload File</span>
-                      </>
-                    ) : item.action === 'image' ? (
-                      <>
-                        <ImageIcon className="h-3.5 w-3.5" />
-                        <span>Create Visual</span>
-                      </>
-                    ) : (
-                      <>
-                        <Code2 className="h-3.5 w-3.5" />
-                        <span>Try prompt</span>
-                      </>
-                    )}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : messages.length === 0 ? (
-          <div className="mx-auto flex min-h-full max-w-xl flex-col items-center justify-center px-1 py-4 text-center sm:max-w-2xl sm:py-8">
-            <div className="pakmind-logo-glow flex h-22 w-22 items-center justify-center rounded-[26px] border border-emerald-500/30 bg-emerald-50/60 dark:border-[#00C982]/35 dark:bg-[#06130E]">
-              <PakMindLogo size={56} />
-            </div>
-
-            <h1 className="mt-6 font-display text-[1.7rem] leading-tight font-semibold tracking-tight text-zinc-900 dark:text-[#ECFDF5] sm:text-[2.25rem] [text-wrap:balance]">
-              Hello, I&apos;m PakMind.Ai
+        {isHomeScreen ? (
+          <div className="relative z-10 mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center py-6 text-center">
+            <h1 className="font-display text-[2rem] leading-[1.18] font-semibold tracking-tight text-zinc-900 dark:text-[#F2F7F5] sm:text-[2.75rem] [text-wrap:balance]">
+              <span className="block">Hello! 👋</span>
+              <span className="mt-1 block">How can I help you today?</span>
             </h1>
-            <p className="mt-2.5 max-w-md text-[13.5px] leading-relaxed text-zinc-600 dark:text-[#8FBFAF] sm:text-[15px]">
-              Ask anything in English, Urdu, or Roman Urdu. Use your voice, analyze images and PDFs up to 25 MB.
+
+            <p className="mt-3.5 text-[15px] font-medium tracking-wide text-[#008F57] dark:text-[#00C878] sm:text-base">
+              Smart. Helpful. Always here.
             </p>
 
-            {/* 2-Column Feature Cards with Emerald Icons & Subtle Green Borders */}
-            <div className="mt-7 grid w-full grid-cols-2 gap-2.5 sm:gap-3.5">
+            {/* Three Quick Action Cards (No Chat History card) */}
+            <div className="mt-9 grid w-full grid-cols-1 gap-3 sm:mt-11 sm:grid-cols-3 sm:gap-3.5">
               {quickActions.map((card) => {
                 const Icon = card.icon;
-                const isActiveVoice = card.id === 'voice-command' && voice.wakeWordEnabled;
                 return (
                   <button
                     key={card.id}
                     type="button"
                     disabled={isLoading}
                     onClick={card.onClick}
-                    className={`group flex min-h-[104px] flex-col items-start justify-between rounded-[22px] border p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C982] disabled:opacity-50 sm:min-h-[92px] sm:flex-row sm:items-center sm:gap-3.5 sm:p-4 ${
-                      isActiveVoice
-                        ? 'border-[#00C982]/60 bg-emerald-50 shadow-[0_0_24px_rgba(0,201,130,0.18)] dark:border-[#00C982]/55 dark:bg-[#0A1F17]'
-                        : 'border-emerald-600/20 bg-emerald-50/35 hover:border-[#00C982]/55 hover:bg-emerald-50/80 dark:border-[#00C982]/20 dark:bg-[#06110D]/90 dark:hover:border-[#00C982]/50 dark:hover:bg-[#0A1A13]'
-                    }`}
+                    className="pakmind-card-glow group flex min-h-[68px] items-center gap-3.5 rounded-2xl border border-zinc-200/90 bg-white/85 px-4 py-3.5 text-left backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-[#00C878]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C878] active:scale-[0.99] disabled:opacity-50 dark:border-[#00C878]/18 dark:bg-[#0B110F]/85 dark:hover:border-[#00C878]/55 dark:hover:bg-[#101A16] sm:min-h-[120px] sm:flex-col sm:items-start sm:justify-between sm:p-4"
                   >
-                    <span
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border transition-colors ${
-                        isActiveVoice
-                          ? 'border-[#00C982]/60 bg-[#00C982] text-[#020806]'
-                          : 'border-emerald-500/25 bg-emerald-100/70 text-[#15803D] group-hover:bg-[#00C982] group-hover:text-[#020806] dark:border-[#00C982]/25 dark:bg-[#0A1D15] dark:text-[#00C982] dark:group-hover:border-[#00C982] dark:group-hover:bg-[#00C982] dark:group-hover:text-[#020806]'
-                      }`}
-                    >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-[#008F57] transition-colors group-hover:bg-[#008F57] group-hover:text-white dark:bg-[#10241C] dark:text-[#00C878] dark:group-hover:bg-[#00C878] dark:group-hover:text-[#021009]">
                       <Icon className="h-[19px] w-[19px]" />
                     </span>
-                    <span className="mt-3 min-w-0 flex-1 sm:mt-0">
-                      <span className="block truncate text-[13.5px] font-semibold text-zinc-900 dark:text-[#ECFDF5] sm:text-sm">
+                    <span className="min-w-0 flex-1 sm:mt-3 sm:w-full">
+                      <span className="block truncate text-[14.5px] font-semibold text-zinc-900 dark:text-[#F2F7F5]">
                         {card.label}
                       </span>
-                      <span className="mt-0.5 block text-[11px] leading-snug text-zinc-500 dark:text-[#7EB29E] sm:text-xs">
-                        {isActiveVoice ? 'Listening for "Hello"' : card.description}
+                      <span className="mt-0.5 block text-xs leading-snug text-zinc-500 dark:text-[#8FB5A6]">
+                        {card.description}
                       </span>
                     </span>
                   </button>
@@ -807,20 +585,20 @@ export function ChatArea({
                 }`}
               >
                 {msg.role === 'user' ? (
-                  <div className="flex max-w-[88%] flex-col items-end sm:max-w-[76%]">
+                  <div className="flex max-w-[88%] flex-col items-end sm:max-w-[78%]">
                     {editingMsgId === msg.id ? (
-                      <div className="w-full min-w-[240px] rounded-2xl border border-[#00C982]/50 bg-white p-3.5 dark:bg-[#06110D]">
+                      <div className="w-full min-w-[240px] rounded-2xl border border-[#00C878]/55 bg-white p-3.5 dark:bg-[#0B110F]">
                         <textarea
                           rows={3}
                           value={editDraft}
                           onChange={(e) => setEditDraft(e.target.value)}
-                          className="w-full resize-none rounded-xl bg-transparent text-[15px] text-zinc-900 focus:outline-none dark:text-[#ECFDF5]"
+                          className="w-full resize-none rounded-xl bg-transparent text-[15px] text-zinc-900 focus:outline-none dark:text-[#F2F7F5]"
                         />
                         <div className="mt-2.5 flex justify-end gap-2">
                           <button
                             type="button"
                             onClick={() => setEditingMsgId(null)}
-                            className="min-h-[38px] rounded-xl border border-emerald-600/20 px-3.5 text-xs font-medium text-zinc-700 hover:bg-emerald-50 dark:border-[#00C982]/25 dark:text-[#BBE8D7] dark:hover:bg-[#0D2118]"
+                            className="min-h-[38px] rounded-xl border border-zinc-200 px-3.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-[#00C878]/20 dark:text-[#C8DFD6] dark:hover:bg-[#10201A]"
                           >
                             Cancel
                           </button>
@@ -833,7 +611,7 @@ export function ChatArea({
                                 await onEditUserMessage(msg.id, next);
                               }
                             }}
-                            className="min-h-[38px] rounded-xl bg-[#15803D] px-4 text-xs font-semibold text-white hover:bg-[#169244] dark:bg-[#00C982] dark:text-[#020806] dark:hover:bg-[#17D993]"
+                            className="min-h-[38px] rounded-xl bg-[#008F57] px-4 text-xs font-semibold text-white hover:bg-[#007a4a] dark:bg-[#00C878] dark:text-[#021009] dark:hover:bg-[#14DA8A]"
                           >
                             Save &amp; Send
                           </button>
@@ -841,7 +619,7 @@ export function ChatArea({
                       </div>
                     ) : (
                       <div className="group flex flex-col items-end">
-                        <div className="rounded-[22px] rounded-br-md border border-[#00C982]/30 bg-gradient-to-br from-[#15803D] to-[#0B4D29] px-4 py-3 text-[15px] leading-relaxed text-[#F0FFF9] shadow-[0_6px_24px_-12px_rgba(0,201,130,0.45)]">
+                        <div className="rounded-[22px] rounded-br-md bg-[#008F57] px-4 py-3 text-[15px] leading-relaxed text-white dark:bg-[#10261D] dark:text-[#F2F7F5] dark:ring-1 dark:ring-[#00C878]/25">
                           {msg.attachment && (
                             <div className="mb-2.5">
                               {msg.attachment.kind === 'image' && msg.attachment.previewDataUrl ? (
@@ -853,14 +631,14 @@ export function ChatArea({
                                       alt: msg.attachment!.filename,
                                     })
                                   }
-                                  className="block w-full overflow-hidden rounded-[14px] border border-[#6CC8B3]/25 bg-black/25 text-left"
+                                  className="block w-full overflow-hidden rounded-[14px] border border-white/20 bg-black/25 text-left"
                                 >
                                   <ResilientImage
                                     src={msg.attachment.previewDataUrl}
                                     alt={msg.attachment.filename}
                                     className="max-h-56 w-auto object-contain"
                                   />
-                                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] text-[#D8F2EA]/90">
+                                  <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] text-white/90">
                                     <span className="truncate">{msg.attachment.filename}</span>
                                     <span className="shrink-0 tabular-nums">
                                       {formatBytes(msg.attachment.fileSizeBytes)}
@@ -868,7 +646,7 @@ export function ChatArea({
                                   </div>
                                 </button>
                               ) : (
-                                <div className="flex items-center gap-2 rounded-xl border border-[#6CC8B3]/20 bg-black/20 px-3 py-1.5 text-xs text-[#E2F6F0]">
+                                <div className="flex items-center gap-2 rounded-xl border border-white/20 bg-black/20 px-3 py-1.5 text-xs text-white">
                                   {msg.attachment.kind === 'image' ? (
                                     <ImageIcon className="h-3.5 w-3.5 shrink-0" />
                                   ) : (
@@ -891,7 +669,7 @@ export function ChatArea({
                             setEditingMsgId(msg.id);
                             setEditDraft(msg.content);
                           }}
-                          className="mt-1 inline-flex min-h-[34px] items-center gap-1 rounded-xl px-2.5 text-xs text-zinc-500 transition-opacity hover:bg-teal-900/5 hover:text-zinc-800 disabled:pointer-events-none disabled:opacity-40 dark:text-[#7DA096] dark:hover:bg-[#10201C] dark:hover:text-[#D6EAE4] sm:opacity-0 sm:group-hover:opacity-100"
+                          className="mt-1 inline-flex min-h-[34px] items-center gap-1 rounded-xl px-2.5 text-xs text-zinc-500 transition-opacity hover:bg-zinc-100 hover:text-zinc-900 disabled:pointer-events-none disabled:opacity-40 dark:text-[#7DA394] dark:hover:bg-[#10201A] dark:hover:text-[#F2F7F5] sm:opacity-0 sm:group-hover:opacity-100"
                         >
                           <Pencil className="h-3 w-3" />
                           <span>Edit</span>
@@ -905,7 +683,7 @@ export function ChatArea({
                       <PakMindLogo size={26} />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="rounded-[22px] rounded-tl-md border border-emerald-600/18 bg-emerald-50/35 px-4 py-3.5 dark:border-[#00C982]/18 dark:bg-[#06110D]">
+                      <div className="rounded-[22px] rounded-tl-md border border-zinc-200/80 bg-zinc-50/75 px-4 py-3.5 dark:border-[#00C878]/14 dark:bg-[#0B110F]">
                         <FormattedContent text={msg.content} />
 
                         {msg.website && <WebsitePreviewCard website={msg.website} />}
@@ -913,7 +691,7 @@ export function ChatArea({
                         {msg.thumbnail && <ThumbnailCard thumbnail={msg.thumbnail} />}
 
                         {msg.image?.connected && msg.image.imageDataUrl && (
-                          <div className="mt-3.5 overflow-hidden rounded-[18px] border border-emerald-600/20 bg-emerald-50/50 dark:border-[#00C982]/20 dark:bg-[#030A07]">
+                          <div className="mt-3.5 overflow-hidden rounded-[18px] border border-zinc-200 bg-white dark:border-[#00C878]/18 dark:bg-[#050A08]">
                             <button
                               type="button"
                               onClick={() =>
@@ -923,7 +701,7 @@ export function ChatArea({
                                   downloadable: true,
                                 })
                               }
-                              className="group relative block w-full overflow-hidden bg-gradient-to-b from-[#07150F] to-[#020806] p-1.5 text-left"
+                              className="group relative block w-full overflow-hidden bg-[#050A08] p-1.5 text-left"
                               aria-label={`Open full preview of ${msg.image.prompt}`}
                             >
                               <ResilientImage
@@ -932,8 +710,8 @@ export function ChatArea({
                                 className="mx-auto max-h-[420px] w-auto rounded-[12px] object-contain transition-transform duration-200 group-hover:scale-[1.01]"
                               />
                             </button>
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-emerald-600/15 px-3.5 py-2.5 text-xs dark:border-[#00C982]/15">
-                              <span className="truncate text-zinc-600 dark:text-[#86B8A5]">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 px-3.5 py-2.5 text-xs dark:border-[#00C878]/14">
+                              <span className="truncate text-zinc-500 dark:text-[#8FB5A6]">
                                 {msg.image.aspectRatio || '1:1'}
                                 {msg.image.model ? ` · ${msg.image.model}` : ''}
                               </span>
@@ -945,7 +723,7 @@ export function ChatArea({
                                     msg.image!.prompt
                                   )
                                 }
-                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#15803D] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#169244] dark:bg-[#00C982] dark:text-[#020806] dark:hover:bg-[#17D993]"
+                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[#008F57] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#007a4a] dark:bg-[#00C878] dark:text-[#021009] dark:hover:bg-[#14DA8A]"
                               >
                                 <Download className="h-3.5 w-3.5" />
                                 <span>Download</span>
@@ -964,7 +742,7 @@ export function ChatArea({
                               </div>
                               <p className="mt-0.5 opacity-90">
                                 {msg.image.message ||
-                                  'A billing-enabled Gemini API key is required to generate real images.'}
+                                  'A billing-enabled server API key is required to generate real images.'}
                               </p>
                             </div>
                           </div>
@@ -975,10 +753,10 @@ export function ChatArea({
                         <button
                           type="button"
                           onClick={() => handleCopy(msg.id, msg.content)}
-                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-2.5 text-xs text-zinc-500 transition-colors hover:bg-emerald-50 hover:text-emerald-900 dark:text-[#78AA98] dark:hover:bg-[#0A1D15] dark:hover:text-[#ECFDF5]"
+                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-2.5 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-[#7FA596] dark:hover:bg-[#10201A] dark:hover:text-[#F2F7F5]"
                         >
                           {copiedId === msg.id ? (
-                            <Check className="h-3.5 w-3.5 text-[#15803D] dark:text-[#00C982]" />
+                            <Check className="h-3.5 w-3.5 text-[#008F57] dark:text-[#00C878]" />
                           ) : (
                             <Copy className="h-3.5 w-3.5" />
                           )}
@@ -996,11 +774,11 @@ export function ChatArea({
                                 voice.speak(msg.content);
                               }
                             }}
-                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-2.5 text-xs text-zinc-500 transition-colors hover:bg-emerald-50 hover:text-emerald-900 dark:text-[#78AA98] dark:hover:bg-[#0A1D15] dark:hover:text-[#ECFDF5]"
+                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-2.5 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-[#7FA596] dark:hover:bg-[#10201A] dark:hover:text-[#F2F7F5]"
                           >
                             {speakingMsgId === msg.id && voice.isSpeaking ? (
                               <>
-                                <VolumeX className="h-3.5 w-3.5 text-[#15803D] dark:text-[#00C982]" />
+                                <VolumeX className="h-3.5 w-3.5 text-[#008F57] dark:text-[#00C878]" />
                                 <span>Stop</span>
                               </>
                             ) : (
@@ -1016,7 +794,7 @@ export function ChatArea({
                           <button
                             type="button"
                             onClick={() => void onRegenerateLast()}
-                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-2.5 text-xs text-zinc-500 transition-colors hover:bg-emerald-50 hover:text-emerald-900 dark:text-[#78AA98] dark:hover:bg-[#0A1D15] dark:hover:text-[#ECFDF5]"
+                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-2.5 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-[#7FA596] dark:hover:bg-[#10201A] dark:hover:text-[#F2F7F5]"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
                             <span>Regenerate</span>
@@ -1032,8 +810,8 @@ export function ChatArea({
             {isLoading && messages[messages.length - 1]?.role !== 'assistant' && (
               <div className="flex items-center gap-2.5 sm:gap-3">
                 <PakMindLogo size={26} />
-                <div className="inline-flex items-center gap-2 rounded-[20px] rounded-tl-md border border-emerald-600/20 bg-emerald-50/40 px-4 py-2.5 text-xs font-medium text-zinc-700 dark:border-[#00C982]/20 dark:bg-[#06110D] dark:text-[#C5EFE0]">
-                  <Loader2 className="h-4 w-4 animate-spin text-[#15803D] dark:text-[#00C982]" />
+                <div className="inline-flex items-center gap-2 rounded-[20px] rounded-tl-md border border-zinc-200/80 bg-zinc-50 px-4 py-2.5 text-xs font-medium text-zinc-700 dark:border-[#00C878]/16 dark:bg-[#0B110F] dark:text-[#C8DFD6]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#008F57] dark:text-[#00C878]" />
                   <span>{loadingStatus || 'Thinking...'}</span>
                 </div>
               </div>
@@ -1062,27 +840,27 @@ export function ChatArea({
       </div>
 
       {/* Scroll-to-Bottom Button */}
-      {showScrollBottom && activeView === 'chat' && (
-        <div className="pointer-events-none absolute right-4 bottom-40 z-10 sm:right-6">
+      {showScrollBottom && (
+        <div className="pointer-events-none absolute right-4 bottom-24 z-10 sm:right-6">
           <button
             type="button"
             onClick={scrollToBottom}
             aria-label="Scroll to latest message"
-            className="pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-full border border-emerald-600/25 bg-white/95 text-zinc-700 shadow-md backdrop-blur-sm transition-colors hover:border-[#00C982] dark:border-[#00C982]/30 dark:bg-[#06150F]/95 dark:text-[#C5EFE0] dark:hover:border-[#00C982]"
+            className="pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-full border border-zinc-200 bg-white/95 text-zinc-700 shadow-md backdrop-blur-sm transition-colors hover:border-[#00C878] dark:border-[#00C878]/25 dark:bg-[#0B110F]/95 dark:text-[#D5EAE2] dark:hover:border-[#00C878]"
           >
             <ArrowDown className="h-4 w-4" />
           </button>
         </div>
       )}
 
-      {/* Bottom Rounded Chat Bar + Glowing Emerald Live Voice Orb */}
-      <div className="shrink-0 bg-gradient-to-t from-white via-white to-white/90 px-3 pt-1.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:from-[#020806] dark:via-[#020806] dark:to-[#020806]/92 sm:px-6 sm:pb-4">
+      {/* Floating Bottom Message Composer */}
+      <div className="relative z-20 shrink-0 bg-gradient-to-t from-white via-white to-transparent px-3 pt-2 pb-[max(0.85rem,env(safe-area-inset-bottom))] dark:from-[#000000] dark:via-[#000000] dark:to-transparent sm:px-6 sm:pb-5">
         <form onSubmit={handleSubmit} className="mx-auto max-w-3xl">
-          {/* Voice Permission / Recognition Error Notice */}
+          {/* Voice Permission / Unsupported Browser Error */}
           {voice.error && (
             <div
               role="alert"
-              className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-amber-300/70 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-500/25 dark:bg-amber-950/30 dark:text-amber-200"
+              className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-amber-300/70 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-500/25 dark:bg-amber-950/35 dark:text-amber-200"
             >
               <span className="min-w-0 flex-1">{voice.error.message}</span>
               <button
@@ -1096,78 +874,52 @@ export function ChatArea({
             </div>
           )}
 
-          {/* Voice Listening & "Hello" Wake-Word Indicator */}
-          {isVoiceBarVisible && (
+          {/* Active Speech-to-Text Recording Indicator */}
+          {voice.isRecording && (
             <div
               aria-live="polite"
-              className="mb-2.5 overflow-hidden rounded-2xl border border-[#00C982]/35 bg-gradient-to-r from-[#04140E] via-[#072117] to-[#04140E] px-3.5 py-2.5 text-[#ECFDF5] shadow-[0_0_24px_-8px_rgba(0,201,130,0.45)]"
+              className="mb-2 flex items-center justify-between gap-3 rounded-2xl border border-[#00C878]/35 bg-[#081A13] px-3.5 py-2.5 text-[#F2F7F5] shadow-[0_0_24px_-8px_rgba(0,200,120,0.45)]"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <div className="flex h-6 items-center gap-[3px]" aria-hidden="true">
-                    {VOICE_BAR_DELAYS.map((delay, idx) => (
-                      <span
-                        key={idx}
-                        style={{ animationDelay: delay }}
-                        className={`w-[3px] rounded-full bg-[#00C982] ${
-                          voice.mode === 'listening' ? 'voice-bar h-5' : 'h-2 opacity-60'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold text-[#ECFDF5]">
-                      {voice.mode === 'listening'
-                        ? voice.wakeTriggered
-                          ? 'Heard "Hello" — listening...'
-                          : 'Listening — speak your question'
-                        : 'Hands-free ready — say "Hello"'}
-                    </div>
-                    {voice.transcript ? (
-                      <p className="mt-0.5 truncate text-xs text-[#6EE7B7]">
-                        &ldquo;{voice.transcript}&rdquo;
-                      </p>
-                    ) : (
-                      <p className="mt-0.5 truncate text-[11px] text-[#7DB8A2]">
-                        {voice.mode === 'listening'
-                          ? 'Pause briefly when done to send automatically.'
-                          : 'Say "Hello" followed by any question.'}
-                      </p>
-                    )}
-                  </div>
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <div className="flex h-5 items-center gap-[3px]" aria-hidden="true">
+                  {VOICE_BAR_DELAYS.map((delay, idx) => (
+                    <span
+                      key={idx}
+                      style={{ animationDelay: delay }}
+                      className="voice-bar h-5 w-[3px] rounded-full bg-[#00C878]"
+                    />
+                  ))}
                 </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {voice.mode === 'listening' && voice.transcript.trim() && (
-                    <button
-                      type="button"
-                      onClick={voice.submitCurrentTranscript}
-                      className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-[#00C982] px-3 text-xs font-semibold text-[#020806] hover:bg-[#19DC96]"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                      <span>Send</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={voice.stopListening}
-                    aria-label="Stop listening"
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#00C982]/30 bg-[#0A2219] px-3 text-xs font-medium text-[#ECFDF5] transition-colors hover:bg-[#103326]"
-                  >
-                    <MicOff className="h-3.5 w-3.5" />
-                    <span>Stop</span>
-                  </button>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-[#F2F7F5]">
+                    Recording... speak clearly
+                  </div>
+                  <div className="truncate text-[11px] text-[#98E6C3]">
+                    {voice.interimText
+                      ? voice.interimText
+                      : 'Text is added to the message box so you can edit before sending.'}
+                  </div>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={voice.stopRecording}
+                aria-label="Stop recording"
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-[#00C878] px-3 text-xs font-semibold text-[#021009] transition-colors hover:bg-[#14DA8A]"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                <span>Stop</span>
+              </button>
             </div>
           )}
 
+          {/* File Upload Error */}
           {attachError && (
             <div
               className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 dark:border-red-500/25 dark:bg-red-950/35 dark:text-red-200"
               role="alert"
             >
-              <span>{attachError}</span>
+              <span className="min-w-0 flex-1">{attachError}</span>
               <button
                 type="button"
                 onClick={() => setAttachError(null)}
@@ -1181,11 +933,11 @@ export function ChatArea({
 
           {/* Image Generation Mode Bar */}
           {imageMode && (
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#00C982]/35 bg-[#061811] px-3.5 py-2 text-xs text-[#ECFDF5]">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#00C878]/35 bg-[#081711] px-3.5 py-2 text-xs text-[#F2F7F5]">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-[#00C982]">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#00C878]">
                   <ImageIcon className="h-3.5 w-3.5" />
-                  <span>Create Visual</span>
+                  <span>Generate Image</span>
                 </span>
                 <div className="flex items-center gap-1">
                   {ASPECT_RATIOS.map((ratio) => (
@@ -1195,8 +947,8 @@ export function ChatArea({
                       onClick={() => setAspectRatio(ratio)}
                       className={`min-h-[30px] rounded-lg px-2.5 text-[11px] font-medium tabular-nums transition-colors ${
                         aspectRatio === ratio
-                          ? 'bg-[#00C982] text-[#020806]'
-                          : 'bg-[#0C261C] text-[#A9DCC8] hover:bg-[#123628]'
+                          ? 'bg-[#00C878] text-[#021009]'
+                          : 'bg-[#10261D] text-[#B5D9C9] hover:bg-[#163629]'
                       }`}
                     >
                       {ratio}
@@ -1207,8 +959,8 @@ export function ChatArea({
               <button
                 type="button"
                 onClick={() => setImageMode(false)}
-                aria-label="Exit image prompt mode"
-                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg px-2 text-[#B2DFCE] hover:bg-[#103023] hover:text-white"
+                aria-label="Exit image generation mode"
+                className="inline-flex min-h-[30px] items-center gap-1 rounded-lg px-2 text-[#B5D9C9] hover:bg-[#163629] hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
                 <span>Cancel</span>
@@ -1216,20 +968,20 @@ export function ChatArea({
             </div>
           )}
 
-          {/* Attachment Preview */}
+          {/* Image Attachment Preview */}
           {attachedFile && attachedKind === 'image' && previewUrl && (
-            <div className="mb-2 flex items-center justify-between gap-3 rounded-2xl border border-emerald-600/20 bg-emerald-50/40 p-2 text-xs text-zinc-700 dark:border-[#00C982]/20 dark:bg-[#06110D] dark:text-[#D5F5E9]">
+            <div className="mb-2 flex items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-zinc-50 p-2 text-xs text-zinc-700 dark:border-[#00C878]/18 dark:bg-[#0B110F] dark:text-[#D5EAE2]">
               <div className="flex min-w-0 items-center gap-3">
                 <img
                   src={previewUrl}
                   alt={attachedFile.name}
-                  className="h-14 w-14 shrink-0 rounded-xl border border-emerald-600/20 object-cover dark:border-[#00C982]/25"
+                  className="h-14 w-14 shrink-0 rounded-xl border border-zinc-200 object-cover dark:border-[#00C878]/20"
                 />
                 <div className="min-w-0">
-                  <div className="truncate font-medium text-zinc-900 dark:text-[#ECFDF5]">
+                  <div className="truncate font-medium text-zinc-900 dark:text-[#F2F7F5]">
                     {attachedFile.name}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-zinc-500 tabular-nums dark:text-[#7EB29E]">
+                  <div className="mt-0.5 text-[11px] text-zinc-500 tabular-nums dark:text-[#8FB5A6]">
                     Image · {formatBytes(attachedFile.size)}
                   </div>
                 </div>
@@ -1238,21 +990,22 @@ export function ChatArea({
                 type="button"
                 onClick={clearAttachment}
                 aria-label="Remove attached image"
-                className="mr-1 flex h-10 w-10 items-center justify-center rounded-xl text-zinc-500 hover:bg-emerald-100/60 hover:text-zinc-900 dark:text-[#7EB29E] dark:hover:bg-[#0F271E] dark:hover:text-white"
+                className="mr-1 flex h-10 w-10 items-center justify-center rounded-xl text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-[#8FB5A6] dark:hover:bg-[#14261F] dark:hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
           )}
 
+          {/* PDF Attachment Preview */}
           {attachedFile && attachedKind === 'pdf' && (
-            <div className="mb-2 flex items-center justify-between rounded-2xl border border-emerald-600/20 bg-emerald-50/40 px-3.5 py-2.5 text-xs text-zinc-700 dark:border-[#00C982]/20 dark:bg-[#06110D] dark:text-[#D5F5E9]">
+            <div className="mb-2 flex items-center justify-between rounded-2xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-xs text-zinc-700 dark:border-[#00C878]/18 dark:bg-[#0B110F] dark:text-[#D5EAE2]">
               <div className="flex min-w-0 items-center gap-2.5">
-                <FileText className="h-4 w-4 shrink-0 text-[#15803D] dark:text-[#00C982]" />
-                <span className="truncate font-medium text-zinc-900 dark:text-[#ECFDF5]">
+                <FileText className="h-4 w-4 shrink-0 text-[#008F57] dark:text-[#00C878]" />
+                <span className="truncate font-medium text-zinc-900 dark:text-[#F2F7F5]">
                   {attachedFile.name}
                 </span>
-                <span className="shrink-0 text-zinc-500 tabular-nums dark:text-[#7EB29E]">
+                <span className="shrink-0 text-zinc-500 tabular-nums dark:text-[#8FB5A6]">
                   {formatBytes(attachedFile.size)}
                 </span>
               </div>
@@ -1260,19 +1013,21 @@ export function ChatArea({
                 type="button"
                 onClick={clearAttachment}
                 aria-label="Remove attached PDF"
-                className="ml-2 flex h-9 w-9 items-center justify-center rounded-xl text-zinc-500 hover:bg-emerald-100/60 hover:text-zinc-900 dark:text-[#7EB29E] dark:hover:bg-[#0F271E] dark:hover:text-white"
+                className="ml-2 flex h-9 w-9 items-center justify-center rounded-xl text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-[#8FB5A6] dark:hover:bg-[#14261F] dark:hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
           )}
 
-          {/* Large Rounded Input Container: Attach | "Ask PakMind.Ai..." | Mic | Voice-Wave / Send Arrow */}
+          {/* Floating Composer Pill: Attachment | Input | Microphone | Green Send Button */}
           <div
-            className={`flex items-end gap-1 rounded-[30px] border bg-white p-1.5 shadow-[0_6px_30px_-14px_rgba(0,201,130,0.22)] transition-colors dark:bg-[#06120D] sm:gap-1.5 sm:p-2 ${
-              imageMode
-                ? 'border-[#00C982]/65 focus-within:border-[#00C982]'
-                : 'border-emerald-600/25 focus-within:border-[#15803D] dark:border-[#00C982]/25 dark:focus-within:border-[#00C982]/65 dark:focus-within:bg-[#081711]'
+            className={`pakmind-composer-shadow flex items-end gap-1 rounded-[28px] border bg-white/95 p-1.5 backdrop-blur-md transition-colors dark:bg-[#0B110F]/95 sm:gap-1.5 sm:p-2 ${
+              voice.isRecording
+                ? 'border-[#00C878]/70'
+                : imageMode
+                  ? 'border-[#00C878]/65'
+                  : 'border-zinc-200/90 focus-within:border-[#00C878]/65 dark:border-[#00C878]/20 dark:focus-within:border-[#00C878]/60'
             }`}
           >
             <input
@@ -1291,13 +1046,13 @@ export function ChatArea({
               onClick={() => fileInputRef.current?.click()}
               aria-label="Attach PDF or image file"
               title="Attach image or PDF (up to 25 MB)"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-zinc-600 transition-colors hover:bg-emerald-50 hover:text-[#15803D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C982] dark:text-[#8BC0AC] dark:hover:bg-[#0D241B] dark:hover:text-[#00C982]"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-[#008F57] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C878] dark:text-[#8FB5A6] dark:hover:bg-[#14241E] dark:hover:text-[#00C878]"
             >
               <Paperclip className="h-[19px] w-[19px]" />
             </button>
 
             <label htmlFor="chat-composer" className="sr-only">
-              {imageMode ? 'Describe the image to generate' : 'Message PakMind.Ai'}
+              {imageMode ? 'Describe the image to generate' : 'Type your message'}
             </label>
             <textarea
               id="chat-composer"
@@ -1311,47 +1066,60 @@ export function ChatArea({
                   void submitCurrent();
                 }
               }}
-              placeholder={imageMode ? 'Describe the visual to create...' : 'Ask PakMind.Ai...'}
-              className="max-h-[148px] min-h-[44px] flex-1 resize-none border-0 bg-transparent px-1 py-2.5 text-[15px] leading-snug text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-[#ECFDF5] dark:placeholder:text-[#5F8E7C]"
+              placeholder={
+                imageMode ? 'Describe the image you want to generate...' : 'Type your message...'
+              }
+              className="max-h-[148px] min-h-[44px] flex-1 resize-none border-0 bg-transparent px-1 py-2.5 text-[15px] leading-snug text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-[#F2F7F5] dark:placeholder:text-[#668B7D]"
             />
 
-            {/* Microphone Button */}
+            {/* Real Voice-to-Text Microphone Button */}
             <button
               type="button"
-              onClick={handleMicButtonClick}
-              aria-label={voice.mode === 'listening' ? 'Stop listening' : 'Voice input'}
-              title={voice.mode === 'listening' ? 'Stop listening' : 'Speak your question'}
-              className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C982] ${
-                voice.mode === 'listening'
-                  ? 'bg-[#00C982]/20 text-[#00C982]'
-                  : voice.mode === 'standby'
-                    ? 'bg-[#0A251B] text-[#00C982]'
-                    : 'text-zinc-600 hover:bg-emerald-50 hover:text-[#15803D] dark:text-[#8BC0AC] dark:hover:bg-[#0D241B] dark:hover:text-[#00C982]'
+              onClick={voice.toggleRecording}
+              aria-label={voice.isRecording ? 'Stop recording' : 'Start voice typing'}
+              aria-pressed={voice.isRecording}
+              title={
+                voice.isRecording
+                  ? 'Stop recording'
+                  : voice.supported
+                    ? 'Voice-to-text microphone'
+                    : 'Voice input not supported in this browser'
+              }
+              className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C878] ${
+                voice.isRecording
+                  ? 'bg-[#00C878]/20 text-[#008F57] ring-1 ring-[#00C878]/50 dark:text-[#00C878]'
+                  : 'text-zinc-500 hover:bg-zinc-100 hover:text-[#008F57] dark:text-[#8FB5A6] dark:hover:bg-[#14241E] dark:hover:text-[#00C878]'
               }`}
             >
-              {voice.mode === 'listening' ? (
-                <MicOff className="h-[19px] w-[19px]" />
+              {voice.isRecording ? (
+                <Square className="h-4 w-4 fill-current" />
               ) : (
                 <Mic className="h-[19px] w-[19px]" />
               )}
             </button>
 
-            {/* Primary Round Emerald Button: Stop / Send Arrow (when text entered) / Voice-Wave */}
+            {/* Primary Green Send Button (or Stop while AI responds) */}
             {isLoading ? (
               <button
                 type="button"
                 onClick={onStopGenerating}
                 aria-label="Stop generating response"
                 title="Stop generating"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-zinc-200 text-zinc-900 transition-colors hover:bg-zinc-300 dark:bg-[#123326] dark:text-[#ECFDF5] dark:hover:bg-[#184433]"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-zinc-200 text-zinc-900 transition-colors hover:bg-zinc-300 dark:bg-[#183026] dark:text-[#F2F7F5] dark:hover:bg-[#214234]"
               >
                 <Square className="h-4 w-4 fill-current" />
               </button>
-            ) : canSend ? (
+            ) : (
               <button
                 type="submit"
+                disabled={!canSend}
                 aria-label={imageMode ? 'Generate image' : 'Send message'}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#00C982] to-[#15803D] text-[#020806] shadow-[0_0_20px_-4px_rgba(0,201,130,0.65)] transition-transform hover:scale-[1.03] active:scale-95"
+                title={imageMode ? 'Generate image' : 'Send message'}
+                className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C878] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0B110F] ${
+                  canSend
+                    ? 'bg-[#00C878] text-[#021009] shadow-[0_0_20px_-4px_rgba(0,200,120,0.65)] hover:bg-[#14DA8A] active:scale-95'
+                    : 'bg-[#00C878]/35 text-[#021009]/65 dark:bg-[#00C878]/25 dark:text-[#86E6BD]/60'
+                }`}
               >
                 {imageMode ? (
                   <ImageIcon className="h-[18px] w-[18px]" />
@@ -1359,70 +1127,7 @@ export function ChatArea({
                   <ArrowUp className="h-5 w-5 stroke-[2.4]" />
                 )}
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleOrbTap}
-                aria-label={
-                  voice.isSpeaking
-                    ? 'Stop speaking'
-                    : voice.mode === 'listening'
-                      ? 'Stop voice listening'
-                      : 'Start live voice'
-                }
-                title="Live voice"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#00C982] to-[#15803D] text-[#020806] shadow-[0_0_22px_-4px_rgba(0,201,130,0.65)] transition-transform hover:scale-[1.03] active:scale-95"
-              >
-                <AudioLines className="h-5 w-5 stroke-[2.2]" />
-              </button>
             )}
-          </div>
-
-          {/* Live Voice Glowing Emerald Orb & "Tap to talk" Control */}
-          <div className="mt-3 flex flex-col items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={handleOrbTap}
-              aria-label={
-                voice.isSpeaking
-                  ? 'PakMind.Ai is speaking. Tap to stop.'
-                  : voice.mode === 'listening'
-                    ? 'Listening. Tap to stop.'
-                    : voice.mode === 'standby'
-                      ? 'Waiting for Hello. Tap to stop.'
-                      : 'Tap to talk'
-              }
-              className="group flex flex-col items-center gap-2 rounded-2xl px-4 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00C982]"
-            >
-              <span
-                className={`pakmind-orb-shell inline-flex items-center justify-center transition-all ${
-                  messages.length === 0 ? 'h-12 w-12' : 'h-9 w-9'
-                }`}
-                data-state={orbState}
-                aria-hidden="true"
-              >
-                <span className="pakmind-orb-halo" />
-                <span className="pakmind-orb-ring" />
-                <span className="pakmind-orb-core h-full w-full" />
-              </span>
-              <span
-                className={`text-[12px] font-medium tracking-wide transition-colors ${
-                  orbState === 'listening' || orbState === 'speaking'
-                    ? 'text-[#15803D] dark:text-[#00C982]'
-                    : orbState === 'standby'
-                      ? 'text-emerald-700 dark:text-[#6EE7B7]'
-                      : 'text-zinc-600 group-hover:text-[#15803D] dark:text-[#86B8A5] dark:group-hover:text-[#00C982]'
-                }`}
-              >
-                {orbState === 'speaking'
-                  ? 'Speaking… Tap to stop'
-                  : orbState === 'listening'
-                    ? 'Listening… Tap to stop'
-                    : orbState === 'standby'
-                      ? 'Say "Hello" · Tap to stop'
-                      : 'Tap to talk'}
-              </span>
-            </button>
           </div>
         </form>
       </div>
@@ -1440,13 +1145,13 @@ export function ChatArea({
             className="mb-3 flex w-full max-w-4xl items-center justify-between gap-3"
             onClick={(e) => e.stopPropagation()}
           >
-            <span className="truncate text-xs text-[#C6ECE0]">{lightbox.alt}</span>
+            <span className="truncate text-xs text-[#C8DFD6]">{lightbox.alt}</span>
             <div className="flex shrink-0 items-center gap-2">
               {lightbox.downloadable && (
                 <button
                   type="button"
                   onClick={() => downloadDataUrlImage(lightbox.src, lightbox.alt)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#00C982] px-3.5 text-xs font-semibold text-[#020806] hover:bg-[#19DC96]"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#00C878] px-3.5 text-xs font-semibold text-[#021009] hover:bg-[#14DA8A]"
                 >
                   <Download className="h-4 w-4" />
                   <span>Download</span>

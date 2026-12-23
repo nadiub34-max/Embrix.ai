@@ -347,7 +347,19 @@ export async function generateThumbnailArtifact(
     { thinkingLevel: ThinkingLevel.MINIMAL, signal }
   );
 
-  const parsed = JSON.parse(response.text?.trim() || '{}') as Partial<ThumbnailArtifact>;
+  let parsed: Partial<ThumbnailArtifact> = {};
+  try {
+    const cleaned = (response.text?.trim() || '{}')
+      .replace(/^```(?:json)?\r?\n?/i, '')
+      .replace(/\r?\n?```$/i, '')
+      .trim();
+    const rawParsed = JSON.parse(cleaned);
+    if (rawParsed && typeof rawParsed === 'object') {
+      parsed = rawParsed as Partial<ThumbnailArtifact>;
+    }
+  } catch {
+    parsed = {};
+  }
   return {
     headline: parsed.headline || 'NEW VIDEO',
     kicker: parsed.kicker || 'FEATURED',
@@ -385,9 +397,10 @@ async function prepareAttachmentPart(
     };
   }
 
-  // Large PDF (> 14 MB up to 25 MB): use Gemini Files API via Blob
+  // Large PDF (> 14 MB up to 25 MB): use Gemini Files API via Blob without duplicating the buffer
   const ai = getGeminiClient(env);
-  const blob = new Blob([new Uint8Array(attachment.bytes)], { type: 'application/pdf' });
+  const blobPart = attachment.bytes as unknown as BlobPart;
+  const blob = new Blob([blobPart], { type: 'application/pdf' });
   const uploaded = await ai.files.upload({
     file: blob,
     config: {

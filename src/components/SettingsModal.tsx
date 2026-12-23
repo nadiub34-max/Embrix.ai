@@ -95,13 +95,13 @@ export function SettingsModal({
       aria-modal="true"
       aria-labelledby="settings-title"
     >
-      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl border border-emerald-600/20 bg-white p-5 text-zinc-900 shadow-2xl dark:border-[#00C982]/25 dark:bg-[#06110D] dark:text-[#ECFDF5] sm:p-6">
-        <div className="flex items-center justify-between border-b border-emerald-600/15 pb-4 dark:border-[#00C982]/18">
+      <div className="pakmind-modal-enter max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl border border-emerald-600/20 bg-white p-5 text-zinc-900 shadow-2xl dark:border-[#00C878]/20 dark:bg-[#0B110F] dark:text-[#F2F7F5] sm:p-6">
+        <div className="flex items-center justify-between border-b border-zinc-200/80 pb-4 dark:border-[#00C878]/15">
           <div>
-            <h2 id="settings-title" className="font-display text-lg font-bold text-zinc-900 dark:text-[#ECFDF5]">
+            <h2 id="settings-title" className="font-display text-lg font-semibold text-zinc-900 dark:text-[#F2F7F5]">
               Settings
             </h2>
-            <p className="text-xs text-zinc-500 dark:text-[#86B8A5]">
+            <p className="text-xs text-zinc-500 dark:text-[#8FB5A6]">
               Theme, voice speed, account, capabilities, and history
             </p>
           </div>
@@ -171,8 +171,8 @@ export function SettingsModal({
             <Gauge className="h-4 w-4 text-[#15803D] dark:text-[#00C982]" />
             <h3 className="text-sm font-semibold text-zinc-900 dark:text-[#ECFDF5]">Voice Speed</h3>
           </div>
-          <p className="mt-1 text-xs text-zinc-500 dark:text-[#86B8A5]">
-            Adjusts how fast PakMind.Ai speaks replies aloud.
+          <p className="mt-1 text-xs text-zinc-500 dark:text-[#8FB5A6]">
+            Adjusts how fast PakMind AI speaks replies aloud.
           </p>
           <div className="mt-2.5 grid grid-cols-3 gap-2 rounded-2xl border border-emerald-600/15 bg-emerald-50/40 p-1.5 dark:border-[#00C982]/18 dark:bg-[#030B08]">
             {VOICE_SPEED_OPTIONS.map((opt) => {
@@ -324,7 +324,7 @@ export function SettingsModal({
           <div className="mt-2.5 divide-y divide-emerald-600/10 overflow-hidden rounded-2xl border border-emerald-600/18 text-xs dark:divide-[#00C982]/12 dark:border-[#00C982]/18">
             {[
               { label: 'AI Chat (English, Urdu, Roman Urdu)', ok: capabilities.chat },
-              { label: 'Voice Commands ("Hello" & Mic)', ok: true },
+              { label: 'Voice-to-Text (Microphone)', ok: true },
               { label: 'Image Uploads & Analysis (JPG, PNG, WEBP)', ok: capabilities.pdf },
               { label: 'PDF Uploads & Analysis (up to 25 MB)', ok: capabilities.pdf },
               { label: 'Website Builder (HTML/CSS/JS)', ok: capabilities.website },

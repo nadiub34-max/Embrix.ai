@@ -73,7 +73,11 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
     const key = part.slice(0, eqIndex).trim();
     const val = part.slice(eqIndex + 1).trim();
     if (key) {
-      result[key] = decodeURIComponent(val);
+      try {
+        result[key] = decodeURIComponent(val);
+      } catch {
+        result[key] = val;
+      }
     }
   }
   return result;
@@ -119,10 +123,11 @@ export function verifyCsrfOnCookieMutation(req: Request): boolean {
   if (hasCustomHeader) return true;
 
   const origin = req.get('Origin');
-  const host = req.get('X-Forwarded-Host') || req.get('Host');
+  const rawForwardedHost = req.get('X-Forwarded-Host') || '';
+  const host = (rawForwardedHost.split(',')[0].trim() || req.get('Host') || '').toLowerCase();
   if (!origin || !host) return false;
   try {
-    const originHost = new URL(origin).host;
+    const originHost = new URL(origin).host.toLowerCase();
     return originHost === host;
   } catch {
     return false;
@@ -130,25 +135,29 @@ export function verifyCsrfOnCookieMutation(req: Request): boolean {
 }
 
 export function extractAuthUser(req: Request): StoredUser | undefined {
-  const authHeader = req.get('Authorization');
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
-    const payload = verifySessionToken(token);
-    if (payload) {
-      return findUserById(payload.uid);
+  try {
+    const authHeader = req.get('Authorization');
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
+      const payload = verifySessionToken(token);
+      if (payload) {
+        return findUserById(payload.uid);
+      }
     }
-  }
 
-  const cookies = parseCookies(req.headers.cookie);
-  const cookieToken = cookies[SESSION_COOKIE];
-  if (cookieToken) {
-    if (!verifyCsrfOnCookieMutation(req)) {
-      return undefined;
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = cookies[SESSION_COOKIE];
+    if (cookieToken) {
+      if (!verifyCsrfOnCookieMutation(req)) {
+        return undefined;
+      }
+      const payload = verifySessionToken(cookieToken);
+      if (payload) {
+        return findUserById(payload.uid);
+      }
     }
-    const payload = verifySessionToken(cookieToken);
-    if (payload) {
-      return findUserById(payload.uid);
-    }
+  } catch (err) {
+    console.error('PakMind.Ai auth lookup error:', err instanceof Error ? err.message : err);
   }
   return undefined;
 }

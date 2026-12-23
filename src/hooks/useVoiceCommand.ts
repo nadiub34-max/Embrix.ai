@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export type VoiceMode = 'idle' | 'standby' | 'listening';
 export type VoiceSpeed = 'slow' | 'normal' | 'fast';
 
 export const VOICE_SPEED_RATES: Record<VoiceSpeed, number> = {
@@ -63,17 +62,6 @@ function getSpeechRecognitionCtor(): SpeechRecognitionConstructor | null {
   return win.SpeechRecognition || win.webkitSpeechRecognition || null;
 }
 
-const WAKE_PHRASE_REGEX = /\b(?:hey\s+)?hello\b[,:;.!?]?\s*/i;
-
-export function extractAfterWakePhrase(text: string): { detected: boolean; command: string } {
-  const match = text.match(WAKE_PHRASE_REGEX);
-  if (!match || match.index === undefined) {
-    return { detected: false, command: '' };
-  }
-  const after = text.slice(match.index + match[0].length).trim();
-  return { detected: true, command: after };
-}
-
 export function cleanTextForSpeech(markdown: string): string {
   return markdown
     .replace(/```[\s\S]*?```/g, ' code snippet omitted. ')
@@ -87,14 +75,26 @@ export function cleanTextForSpeech(markdown: string): string {
     .trim();
 }
 
+export function mergeDictationText(baseText: string, recognized: string): string {
+  const base = baseText.trimEnd();
+  const spoken = recognized.trim();
+  if (!base) return spoken;
+  if (!spoken) return base;
+  return `${base} ${spoken}`;
+}
+
 interface UseVoiceCommandOptions {
-  onCommand: (spokenText: string) => void;
+  /** Called live as speech is converted to text so it fills the message input for editing. */
+  onTranscriptChange: (mergedText: string) => void;
+  /** Returns current text inside the message input when recording starts. */
+  getCurrentInput: () => string;
   language?: string;
   voiceSpeed?: VoiceSpeed;
 }
 
 export function useVoiceCommand({
-  onCommand,
+  onTranscriptChange,
+  getCurrentInput,
   language = 'en-US',
   voiceSpeed = 'normal',
 }: UseVoiceCommandOptions) {
@@ -102,41 +102,32 @@ export function useVoiceCommand({
   const [ttsSupported] = useState(
     () => typeof window !== 'undefined' && 'speechSynthesis' in window
   );
-  const [mode, setMode] = useState<VoiceMode>('idle');
-  const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
-  const [transcript, setTranscript] = useState('');
-  const [wakeTriggered, setWakeTriggered] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [interimText, setInterimText] = useState('');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [permissionState, setPermissionState] = useState<'unknown' | 'granted' | 'denied'>('unknown');
   const [error, setError] = useState<VoiceErrorState | null>(null);
 
-  const onCommandRef = useRef(onCommand);
-  onCommandRef.current = onCommand;
-
+  const onTranscriptChangeRef = useRef(onTranscriptChange);
+  onTranscriptChangeRef.current = onTranscriptChange;
+  const getCurrentInputRef = useRef(getCurrentInput);
+  getCurrentInputRef.current = getCurrentInput;
   const voiceSpeedRef = useRef<VoiceSpeed>(voiceSpeed);
   voiceSpeedRef.current = voiceSpeed;
 
-  const modeRef = useRef<VoiceMode>('idle');
-  modeRef.current = mode;
-
-  const wakeEnabledRef = useRef(false);
-  wakeEnabledRef.current = wakeWordEnabled;
-
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
-  const shouldRunRef = useRef(false);
-  const isRestartingRef = useRef(false);
-  const restartTimerRef = useRef<number | null>(null);
-  const silenceTimerRef = useRef<number | null>(null);
-  const activeTranscriptRef = useRef('');
-  const sentForSessionRef = useRef(false);
+  const activeRecordingRef = useRef(false);
+  const baseInputRef = useRef('');
+  const finalizedRef = useRef('');
   const lastErrorCodeRef = useRef<string | null>(null);
+  const startingRef = useRef(false);
 
   const stopSpeaking = useCallback(() => {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
       } catch {
-        // ignore synthesis cancel errors
+        // ignore cancel errors
       }
     }
     setIsSpeaking(false);
@@ -163,64 +154,47 @@ export function useVoiceCommand({
     [stopSpeaking]
   );
 
-  const clearTimers = useCallback(() => {
-    if (restartTimerRef.current !== null) {
-      window.clearTimeout(restartTimerRef.current);
-      restartTimerRef.current = null;
-    }
-    if (silenceTimerRef.current !== null) {
-      window.clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = null;
-    }
-  }, []);
-
-  const stopRecognitionInstance = useCallback(() => {
+  const destroyRecognition = useCallback((abort = true) => {
     const rec = recognitionRef.current;
     recognitionRef.current = null;
-    if (rec) {
-      rec.onstart = null;
-      rec.onresult = null;
-      rec.onerror = null;
-      rec.onend = null;
-      try {
+    if (!rec) return;
+    rec.onstart = null;
+    rec.onresult = null;
+    rec.onerror = null;
+    rec.onend = null;
+    try {
+      if (abort) {
         rec.abort();
-      } catch {
-        // ignore abort error
+      } else {
+        rec.stop();
       }
+    } catch {
+      // ignore stop/abort error
     }
   }, []);
 
-  const dispatchCommand = useCallback(
-    (rawText: string) => {
-      const cleaned = rawText.trim();
-      if (!cleaned || sentForSessionRef.current) return;
-      sentForSessionRef.current = true;
-      activeTranscriptRef.current = '';
-      setTranscript('');
-      setWakeTriggered(false);
-      if (silenceTimerRef.current !== null) {
-        window.clearTimeout(silenceTimerRef.current);
-        silenceTimerRef.current = null;
+  const stopRecording = useCallback(() => {
+    activeRecordingRef.current = false;
+    setIsRecording(false);
+    setInterimText('');
+    const rec = recognitionRef.current;
+    if (rec) {
+      // Stop gracefully so final buffered words still trigger onresult if available
+      rec.onerror = null;
+      rec.onend = () => {
+        recognitionRef.current = null;
+      };
+      try {
+        rec.stop();
+      } catch {
+        destroyRecognition(true);
       }
-
-      onCommandRef.current(cleaned);
-
-      if (wakeEnabledRef.current && shouldRunRef.current) {
-        setMode('standby');
-        window.setTimeout(() => {
-          sentForSessionRef.current = false;
-        }, 600);
-      } else {
-        shouldRunRef.current = false;
-        stopRecognitionInstance();
-        setMode('idle');
-      }
-    },
-    [stopRecognitionInstance]
-  );
+    }
+  }, [destroyRecognition]);
 
   const requestMicPermission = useCallback(async (): Promise<boolean> => {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      // Fall back to letting SpeechRecognition trigger the browser prompt directly
       return true;
     }
     try {
@@ -237,7 +211,7 @@ export function useVoiceCommand({
         setError({
           code: 'denied',
           message:
-            'Microphone access is blocked. Allow microphone permission in your browser settings to use voice commands.',
+            'Microphone access was denied. Allow microphone permission in your browser settings to dictate messages.',
         });
         return false;
       }
@@ -252,40 +226,31 @@ export function useVoiceCommand({
     }
   }, []);
 
-  const scheduleSilenceSubmit = useCallback(() => {
-    if (silenceTimerRef.current !== null) {
-      window.clearTimeout(silenceTimerRef.current);
+  const startRecording = useCallback(async () => {
+    if (startingRef.current || activeRecordingRef.current) return;
+    setError(null);
+    stopSpeaking();
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setError({
+        code: 'unsupported',
+        message:
+          'Voice-to-text is not supported in this browser. Try Chrome, Edge, or Safari to use the microphone.',
+      });
+      return;
     }
-    silenceTimerRef.current = window.setTimeout(() => {
-      if (modeRef.current === 'listening' && activeTranscriptRef.current.trim()) {
-        dispatchCommand(activeTranscriptRef.current);
-      }
-    }, 1700);
-  }, [dispatchCommand]);
 
-  const startRecognitionLoop = useCallback(
-    (initialMode: VoiceMode) => {
-      const Ctor = getSpeechRecognitionCtor();
-      if (!Ctor) {
-        setError({
-          code: 'unsupported',
-          message:
-            'Voice recognition is not supported in this browser. Try Chrome on Android or desktop.',
-        });
-        setMode('idle');
-        shouldRunRef.current = false;
-        return;
-      }
+    startingRef.current = true;
+    try {
+      const allowed = await requestMicPermission();
+      if (!allowed) return;
 
-      stopSpeaking();
-      stopRecognitionInstance();
+      destroyRecognition(true);
       lastErrorCodeRef.current = null;
-      sentForSessionRef.current = false;
-      activeTranscriptRef.current = '';
-      setTranscript('');
-      setError(null);
-      setMode(initialMode);
-      shouldRunRef.current = true;
+      baseInputRef.current = getCurrentInputRef.current() || '';
+      finalizedRef.current = '';
+      setInterimText('');
 
       const rec = new Ctor();
       rec.continuous = true;
@@ -295,71 +260,35 @@ export function useVoiceCommand({
 
       rec.onstart = () => {
         setPermissionState('granted');
-        isRestartingRef.current = false;
+        activeRecordingRef.current = true;
+        setIsRecording(true);
       };
 
       rec.onresult = (event: SpeechRecognitionEventLike) => {
-        if (!shouldRunRef.current) return;
+        let sessionFinal = '';
+        let sessionInterim = '';
 
-        let combinedFinal = '';
-        let combinedInterim = '';
-
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const result = event.results[i];
-          const text = result?.[0]?.transcript || '';
-          if (result.isFinal) {
-            combinedFinal += text + ' ';
-          } else {
-            combinedInterim += text;
-          }
-        }
-
-        const chunk = (combinedFinal + combinedInterim).trim();
-        if (!chunk) return;
-
-        if (modeRef.current === 'standby') {
-          const { detected, command } = extractAfterWakePhrase(chunk);
-          if (detected) {
-            sentForSessionRef.current = false;
-            setWakeTriggered(true);
-            setMode('listening');
-            if (command) {
-              activeTranscriptRef.current = command;
-              setTranscript(command);
-              if (combinedFinal.trim()) {
-                dispatchCommand(command);
-              } else {
-                scheduleSilenceSubmit();
-              }
-            } else {
-              activeTranscriptRef.current = '';
-              setTranscript('');
-            }
-          }
-          return;
-        }
-
-        // Active listening mode (direct tap or after "Hello" wake phrase)
-        let fullFinal = '';
-        let fullInterim = '';
         for (let i = 0; i < event.results.length; i++) {
           const res = event.results[i];
           const txt = res?.[0]?.transcript || '';
           if (res.isFinal) {
-            fullFinal += txt + ' ';
+            sessionFinal += `${txt} `;
           } else {
-            fullInterim += txt;
+            sessionInterim += txt;
           }
         }
 
-        const combined = (fullFinal + fullInterim).trim();
-        const wakeCheck = extractAfterWakePhrase(combined);
-        const cleanedText = wakeCheck.detected && wakeCheck.command ? wakeCheck.command : combined;
+        finalizedRef.current = sessionFinal.trim();
+        const combinedRecognized = `${finalizedRef.current}${
+          finalizedRef.current && sessionInterim.trim() ? ' ' : ''
+        }${sessionInterim.trim()}`.trim();
 
-        if (cleanedText && !(wakeCheck.detected && !wakeCheck.command)) {
-          activeTranscriptRef.current = cleanedText;
-          setTranscript(cleanedText);
-          scheduleSilenceSubmit();
+        setInterimText(sessionInterim.trim());
+
+        if (combinedRecognized) {
+          onTranscriptChangeRef.current(
+            mergeDictationText(baseInputRef.current, combinedRecognized)
+          );
         }
       };
 
@@ -370,29 +299,30 @@ export function useVoiceCommand({
         if (code === 'aborted') return;
 
         if (code === 'no-speech') {
-          if (modeRef.current === 'listening' && activeTranscriptRef.current.trim()) {
-            dispatchCommand(activeTranscriptRef.current);
-          }
+          setError({
+            code: 'no-speech',
+            message: 'No speech detected. Tap the microphone and speak clearly.',
+          });
           return;
         }
 
         if (code === 'not-allowed' || code === 'service-not-allowed') {
-          shouldRunRef.current = false;
-          setWakeWordEnabled(false);
+          activeRecordingRef.current = false;
+          setIsRecording(false);
+          setInterimText('');
           setPermissionState('denied');
-          setMode('idle');
           setError({
             code: 'denied',
             message:
-              'Microphone permission was denied. Enable it in browser site settings to use voice.',
+              'Microphone permission is blocked. Enable microphone access in your browser site settings.',
           });
           return;
         }
 
         if (code === 'audio-capture') {
-          shouldRunRef.current = false;
-          setWakeWordEnabled(false);
-          setMode('idle');
+          activeRecordingRef.current = false;
+          setIsRecording(false);
+          setInterimText('');
           setError({
             code: 'no-device',
             message: 'Could not access your microphone. Close other apps using it and try again.',
@@ -401,161 +331,79 @@ export function useVoiceCommand({
         }
 
         if (code === 'network') {
+          activeRecordingRef.current = false;
+          setIsRecording(false);
+          setInterimText('');
           setError({
             code: 'network',
-            message: 'Speech recognition needs a stable network connection.',
+            message: 'Voice recognition needs an active internet connection. Please try again.',
           });
           return;
         }
 
+        activeRecordingRef.current = false;
+        setIsRecording(false);
+        setInterimText('');
         setError({
           code: 'unknown',
-          message: 'Voice recognition interrupted. Tap to try again.',
+          message: 'Voice recording stopped unexpectedly. Tap the microphone to try again.',
         });
       };
 
       rec.onend = () => {
-        if (!shouldRunRef.current) {
-          setMode('idle');
-          setWakeTriggered(false);
-          return;
-        }
-
-        const fatalError =
-          lastErrorCodeRef.current === 'not-allowed' ||
-          lastErrorCodeRef.current === 'service-not-allowed' ||
-          lastErrorCodeRef.current === 'audio-capture';
-        if (fatalError) {
-          shouldRunRef.current = false;
-          setMode('idle');
-          return;
-        }
-
-        if (modeRef.current === 'listening' && activeTranscriptRef.current.trim()) {
-          dispatchCommand(activeTranscriptRef.current);
-          if (!wakeEnabledRef.current) return;
-        }
-
-        if (!isRestartingRef.current && shouldRunRef.current) {
-          isRestartingRef.current = true;
-          const delayMs = lastErrorCodeRef.current === 'network' ? 1500 : 280;
-          restartTimerRef.current = window.setTimeout(() => {
-            if (!shouldRunRef.current) {
-              isRestartingRef.current = false;
-              return;
-            }
-            isRestartingRef.current = false;
-            startRecognitionLoop(wakeEnabledRef.current ? 'standby' : 'listening');
-          }, delayMs);
-        }
+        recognitionRef.current = null;
+        activeRecordingRef.current = false;
+        setIsRecording(false);
+        setInterimText('');
       };
 
       recognitionRef.current = rec;
-      try {
-        rec.start();
-      } catch {
-        setError({
-          code: 'unknown',
-          message: 'Could not start microphone listening. Please tap again.',
-        });
-        shouldRunRef.current = false;
-        setMode('idle');
-      }
-    },
-    [dispatchCommand, language, scheduleSilenceSubmit, stopRecognitionInstance, stopSpeaking]
-  );
-
-  const stopListening = useCallback(() => {
-    shouldRunRef.current = false;
-    setWakeWordEnabled(false);
-    setWakeTriggered(false);
-    clearTimers();
-    stopRecognitionInstance();
-    activeTranscriptRef.current = '';
-    setTranscript('');
-    setMode('idle');
-  }, [clearTimers, stopRecognitionInstance]);
-
-  const startDirectListening = useCallback(async () => {
-    setError(null);
-    stopSpeaking();
-    if (!supported) {
+      activeRecordingRef.current = true;
+      setIsRecording(true);
+      rec.start();
+    } catch {
+      destroyRecognition(true);
+      activeRecordingRef.current = false;
+      setIsRecording(false);
+      setInterimText('');
       setError({
-        code: 'unsupported',
-        message: 'Voice input is not supported in this browser. Try Chrome on Android or desktop.',
+        code: 'unknown',
+        message: 'Could not start voice recording. Please tap the microphone again.',
       });
-      return;
+    } finally {
+      startingRef.current = false;
     }
-    const allowed = await requestMicPermission();
-    if (!allowed) return;
-    setWakeTriggered(false);
-    startRecognitionLoop('listening');
-  }, [requestMicPermission, startRecognitionLoop, stopSpeaking, supported]);
+  }, [destroyRecognition, language, requestMicPermission, stopSpeaking]);
 
-  const toggleWakeWord = useCallback(async () => {
-    if (wakeWordEnabled || mode === 'standby') {
-      stopListening();
-      return;
+  const toggleRecording = useCallback(() => {
+    if (activeRecordingRef.current) {
+      stopRecording();
+    } else {
+      void startRecording();
     }
-    setError(null);
-    stopSpeaking();
-    if (!supported) {
-      setError({
-        code: 'unsupported',
-        message:
-          'Hands-free "Hello" wake word is not supported in this browser. Try Chrome on Android.',
-      });
-      return;
-    }
-    const allowed = await requestMicPermission();
-    if (!allowed) return;
-    setWakeWordEnabled(true);
-    setWakeTriggered(false);
-    startRecognitionLoop('standby');
-  }, [
-    mode,
-    requestMicPermission,
-    startRecognitionLoop,
-    stopListening,
-    stopSpeaking,
-    supported,
-    wakeWordEnabled,
-  ]);
-
-  const submitCurrentTranscript = useCallback(() => {
-    const current = activeTranscriptRef.current.trim();
-    if (!current) {
-      stopListening();
-      return;
-    }
-    dispatchCommand(current);
-  }, [dispatchCommand, stopListening]);
+  }, [startRecording, stopRecording]);
 
   const dismissError = useCallback(() => setError(null), []);
 
   useEffect(() => {
     return () => {
-      shouldRunRef.current = false;
-      clearTimers();
-      stopRecognitionInstance();
+      activeRecordingRef.current = false;
+      destroyRecognition(true);
       stopSpeaking();
     };
-  }, [clearTimers, stopRecognitionInstance, stopSpeaking]);
+  }, [destroyRecognition, stopSpeaking]);
 
   return {
     supported,
     ttsSupported,
-    mode,
-    wakeWordEnabled,
-    wakeTriggered,
-    transcript,
+    isRecording,
+    interimText,
     isSpeaking,
     permissionState,
     error,
-    startDirectListening,
-    toggleWakeWord,
-    stopListening,
-    submitCurrentTranscript,
+    startRecording,
+    stopRecording,
+    toggleRecording,
     speak,
     stopSpeaking,
     dismissError,

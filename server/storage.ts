@@ -55,16 +55,33 @@ function ensureStorage(): DatabaseSchema {
 }
 
 async function mutateDb<T>(mutator: (db: DatabaseSchema) => T): Promise<T> {
-  let result!: T;
-  writeQueue = writeQueue.then(() => {
-    const db = ensureStorage();
-    result = mutator(db);
-    const tmpPath = `${DB_FILE}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, DB_FILE);
-  });
-  await writeQueue;
-  return result;
+  const run = writeQueue
+    .catch(() => undefined)
+    .then(() => {
+      const db = ensureStorage();
+      const result = mutator(db);
+      const tmpPath = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
+      try {
+        fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf-8');
+        fs.renameSync(tmpPath, DB_FILE);
+      } catch (err) {
+        try {
+          if (fs.existsSync(tmpPath)) {
+            fs.unlinkSync(tmpPath);
+          }
+        } catch {
+          // ignore cleanup failure
+        }
+        throw err;
+      }
+      return result;
+    });
+
+  writeQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
 }
 
 export function findUserByEmail(email: string): StoredUser | undefined {

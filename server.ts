@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
 import express from 'express';
 import multer from 'multer';
@@ -96,6 +97,18 @@ function mapImageErrorStatus(code?: string): number {
   }
 }
 
+function asyncHandler(
+  handler: (
+    req: AuthenticatedRequest,
+    res: express.Response,
+    next: express.NextFunction
+  ) => Promise<void>
+): express.RequestHandler {
+  return (req, res, next) => {
+    Promise.resolve(handler(req as AuthenticatedRequest, res, next)).catch(next);
+  };
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
@@ -148,23 +161,42 @@ async function startServer() {
 
   // --- Health & Capabilities ---
   app.get('/api/health', (_req, res) => {
-    const hasGeminiKey = hasConfiguredGeminiKey();
-
-    res.json({
-      ok: true,
-      runtime: 'node-express',
-      capabilities: {
-        chat: hasGeminiKey,
-        router: hasGeminiKey,
-        website: hasGeminiKey,
-        code: hasGeminiKey,
-        writer: hasGeminiKey,
-        pdf: hasGeminiKey,
-        image: imageProvider.isConnected(),
-        imageModel: imageProvider.model,
-        webSearch: isWebSearchEnabled(),
-      },
-    });
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const hasGeminiKey = hasConfiguredGeminiKey();
+      res.json({
+        ok: true,
+        runtime: 'node-express',
+        capabilities: {
+          chat: hasGeminiKey,
+          router: hasGeminiKey,
+          website: hasGeminiKey,
+          code: hasGeminiKey,
+          writer: hasGeminiKey,
+          pdf: hasGeminiKey,
+          image: imageProvider.isConnected(),
+          imageModel: imageProvider.model,
+          webSearch: isWebSearchEnabled(),
+        },
+      });
+    } catch (err) {
+      console.error('PakMind.Ai health check warning:', err instanceof Error ? err.message : err);
+      res.json({
+        ok: true,
+        runtime: 'node-express',
+        capabilities: {
+          chat: false,
+          router: false,
+          website: false,
+          code: false,
+          writer: false,
+          pdf: false,
+          image: false,
+          imageModel: imageProvider.model,
+          webSearch: false,
+        },
+      });
+    }
   });
 
   // --- Authentication & Profile ---
@@ -217,25 +249,28 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auth/signin', async (req, res) => {
-    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  app.post(
+    '/api/auth/signin',
+    asyncHandler(async (req, res) => {
+      const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-    if (!email || !password) {
-      res.status(400).json({ error: 'Email and password are required.' });
-      return;
-    }
+      if (!email || !password) {
+        res.status(400).json({ error: 'Email and password are required.' });
+        return;
+      }
 
-    const user = findUserByEmail(email);
-    if (!user || !verifyPassword(password, user.passwordHash, user.passwordSalt)) {
-      res.status(401).json({ error: 'Invalid email or password.' });
-      return;
-    }
+      const user = findUserByEmail(email);
+      if (!user || !verifyPassword(password, user.passwordHash, user.passwordSalt)) {
+        res.status(401).json({ error: 'Invalid email or password.' });
+        return;
+      }
 
-    const token = signSessionToken(user.id);
-    setSessionCookie(res, token);
-    res.json({ user: toPublicUser(user), token });
-  });
+      const token = signSessionToken(user.id);
+      setSessionCookie(res, token);
+      res.json({ user: toPublicUser(user), token });
+    })
+  );
 
   app.post('/api/auth/signout', (req, res) => {
     if (!verifyCsrfOnCookieMutation(req)) {
@@ -247,6 +282,7 @@ async function startServer() {
   });
 
   app.get('/api/auth/me', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const user = extractAuthUser(req);
     if (!user) {
       res.json({ user: null });
@@ -255,112 +291,144 @@ async function startServer() {
     res.json({ user: toPublicUser(user) });
   });
 
-  app.patch('/api/auth/profile', requireAuth, async (req: AuthenticatedRequest, res) => {
-    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-    const bio = typeof req.body?.bio === 'string' ? req.body.bio.trim().slice(0, 240) : '';
+  app.patch(
+    '/api/auth/profile',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      const bio = typeof req.body?.bio === 'string' ? req.body.bio.trim().slice(0, 240) : '';
 
-    if (name.length < 2 || name.length > 60) {
-      res.status(400).json({ error: 'Name must be between 2 and 60 characters.' });
-      return;
-    }
+      if (name.length < 2 || name.length > 60) {
+        res.status(400).json({ error: 'Name must be between 2 and 60 characters.' });
+        return;
+      }
 
-    const updated = await updateUser(req.user!.id, {
-      name,
-      bio,
-      updatedAt: new Date().toISOString(),
-    });
-    if (!updated) {
-      res.status(404).json({ error: 'Account not found.' });
-      return;
-    }
-    res.json({ user: toPublicUser(updated) });
-  });
+      const updated = await updateUser(req.user!.id, {
+        name,
+        bio,
+        updatedAt: new Date().toISOString(),
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Account not found.' });
+        return;
+      }
+      res.json({ user: toPublicUser(updated) });
+    })
+  );
 
-  app.post('/api/auth/password', requireAuth, async (req: AuthenticatedRequest, res) => {
-    const currentPassword =
-      typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
-    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+  app.post(
+    '/api/auth/password',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const currentPassword =
+        typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+      const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
 
-    if (!verifyPassword(currentPassword, req.user!.passwordHash, req.user!.passwordSalt)) {
-      res.status(401).json({ error: 'Current password is incorrect.' });
-      return;
-    }
-    if (newPassword.length < 6 || newPassword.length > 128) {
-      res.status(400).json({ error: 'New password must be at least 6 characters.' });
-      return;
-    }
+      if (!verifyPassword(currentPassword, req.user!.passwordHash, req.user!.passwordSalt)) {
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+      if (newPassword.length < 6 || newPassword.length > 128) {
+        res.status(400).json({ error: 'New password must be at least 6 characters.' });
+        return;
+      }
 
-    const { hash, salt } = hashPassword(newPassword);
-    await updateUser(req.user!.id, {
-      passwordHash: hash,
-      passwordSalt: salt,
-      updatedAt: new Date().toISOString(),
-    });
-    res.json({ ok: true });
-  });
+      const { hash, salt } = hashPassword(newPassword);
+      await updateUser(req.user!.id, {
+        passwordHash: hash,
+        passwordSalt: salt,
+        updatedAt: new Date().toISOString(),
+      });
+      res.json({ ok: true });
+    })
+  );
 
   // --- Persistent Conversations ---
   app.get('/api/conversations', requireAuth, (req: AuthenticatedRequest, res) => {
-    const conversations = listUserConversations(req.user!.id);
-    res.json({ conversations });
+    try {
+      const conversations = listUserConversations(req.user!.id);
+      res.json({ conversations });
+    } catch (err) {
+      console.error('PakMind.Ai conversations read error:', err instanceof Error ? err.message : err);
+      res.status(500).json({ error: 'Could not load conversations right now.' });
+    }
   });
 
-  app.post('/api/conversations', requireAuth, async (req: AuthenticatedRequest, res) => {
-    const id = typeof req.body?.id === 'string' && req.body.id.trim() ? req.body.id.trim() : crypto.randomUUID();
-    const title = typeof req.body?.title === 'string' && req.body.title.trim() ? req.body.title.trim().slice(0, 120) : 'New Chat';
-    const saved = Boolean(req.body?.saved);
-    const messages = Array.isArray(req.body?.messages) ? (req.body.messages as ChatMessage[]) : [];
-    const createdAt = typeof req.body?.createdAt === 'string' ? req.body.createdAt : new Date().toISOString();
-    const updatedAt = new Date().toISOString();
+  app.post(
+    '/api/conversations',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const id =
+        typeof req.body?.id === 'string' && req.body.id.trim()
+          ? req.body.id.trim()
+          : crypto.randomUUID();
+      const title =
+        typeof req.body?.title === 'string' && req.body.title.trim()
+          ? req.body.title.trim().slice(0, 120)
+          : 'New Chat';
+      const saved = Boolean(req.body?.saved);
+      const messages = Array.isArray(req.body?.messages) ? (req.body.messages as ChatMessage[]) : [];
+      const createdAt =
+        typeof req.body?.createdAt === 'string' ? req.body.createdAt : new Date().toISOString();
+      const updatedAt = new Date().toISOString();
 
-    const conversation = await upsertConversationForUser({
-      id,
-      userId: req.user!.id,
-      title,
-      saved,
-      messages,
-      createdAt,
-      updatedAt,
-    });
-    res.status(201).json({ conversation });
-  });
+      const conversation = await upsertConversationForUser({
+        id,
+        userId: req.user!.id,
+        title,
+        saved,
+        messages,
+        createdAt,
+        updatedAt,
+      });
+      res.status(201).json({ conversation });
+    })
+  );
 
-  app.patch('/api/conversations/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
-    const updates: {
-      title?: string;
-      saved?: boolean;
-      messages?: ChatMessage[];
-      updatedAt: string;
-    } = {
-      updatedAt: new Date().toISOString(),
-    };
+  app.patch(
+    '/api/conversations/:id',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const updates: {
+        title?: string;
+        saved?: boolean;
+        messages?: ChatMessage[];
+        updatedAt: string;
+      } = {
+        updatedAt: new Date().toISOString(),
+      };
 
-    if (typeof req.body?.title === 'string' && req.body.title.trim()) {
-      updates.title = req.body.title.trim().slice(0, 120);
-    }
-    if (typeof req.body?.saved === 'boolean') {
-      updates.saved = req.body.saved;
-    }
-    if (Array.isArray(req.body?.messages)) {
-      updates.messages = req.body.messages as ChatMessage[];
-    }
+      if (typeof req.body?.title === 'string' && req.body.title.trim()) {
+        updates.title = req.body.title.trim().slice(0, 120);
+      }
+      if (typeof req.body?.saved === 'boolean') {
+        updates.saved = req.body.saved;
+      }
+      if (Array.isArray(req.body?.messages)) {
+        updates.messages = req.body.messages as ChatMessage[];
+      }
 
-    const updated = await updateConversationForUser(req.params.id, req.user!.id, updates);
-    if (!updated) {
-      res.status(404).json({ error: 'Conversation not found.' });
-      return;
-    }
-    res.json({ conversation: updated });
-  });
+      const updated = await updateConversationForUser(req.params.id, req.user!.id, updates);
+      if (!updated) {
+        res.status(404).json({ error: 'Conversation not found.' });
+        return;
+      }
+      res.json({ conversation: updated });
+    })
+  );
 
-  app.delete('/api/conversations/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
-    const deleted = await deleteConversationForUser(req.params.id, req.user!.id);
-    if (!deleted) {
-      res.status(404).json({ error: 'Conversation not found.' });
-      return;
-    }
-    res.json({ ok: true });
-  });
+  app.delete(
+    '/api/conversations/:id',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const deleted = await deleteConversationForUser(req.params.id, req.user!.id);
+      if (!deleted) {
+        res.status(404).json({ error: 'Conversation not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    })
+  );
 
   // --- Unified Conversational AI Endpoint (JSON or multipart PDF/Image) ---
   app.post('/api/ai/converse', (req, res) => {
@@ -566,37 +634,45 @@ async function startServer() {
   });
 
   // --- Dedicated Real AI Image Generation Endpoint ---
-  app.post('/api/ai/image', async (req, res) => {
-    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
-    const style = typeof req.body?.style === 'string' ? req.body.style.trim().slice(0, 60) : 'Natural';
-    const rawRatio = typeof req.body?.aspectRatio === 'string' ? req.body.aspectRatio.trim() : '1:1';
-    const aspectRatio = (VALID_ASPECT_RATIOS.has(rawRatio) ? rawRatio : '1:1') as
-      | '1:1'
-      | '16:9'
-      | '4:3'
-      | '3:4';
+  app.post(
+    '/api/ai/image',
+    asyncHandler(async (req, res) => {
+      const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+      const style =
+        typeof req.body?.style === 'string' ? req.body.style.trim().slice(0, 60) : 'Natural';
+      const rawRatio =
+        typeof req.body?.aspectRatio === 'string' ? req.body.aspectRatio.trim() : '1:1';
+      const aspectRatio = (VALID_ASPECT_RATIOS.has(rawRatio) ? rawRatio : '1:1') as
+        | '1:1'
+        | '16:9'
+        | '4:3'
+        | '3:4';
 
-    if (!prompt) {
-      res.status(400).json({ error: 'Please enter a prompt describing the image you want to create.' });
-      return;
-    }
-    if (prompt.length > 1000) {
-      res.status(400).json({ error: 'Image prompt must be 1000 characters or fewer.' });
-      return;
-    }
+      if (!prompt) {
+        res
+          .status(400)
+          .json({ error: 'Please enter a prompt describing the image you want to create.' });
+        return;
+      }
+      if (prompt.length > 1000) {
+        res.status(400).json({ error: 'Image prompt must be 1000 characters or fewer.' });
+        return;
+      }
 
-    const image = await imageProvider.generate({ prompt, style, aspectRatio });
-    if (image.connected && image.imageDataUrl) {
-      res.json({ image });
-      return;
-    }
+      const image = await imageProvider.generate({ prompt, style, aspectRatio });
+      if (image.connected && image.imageDataUrl) {
+        res.json({ image });
+        return;
+      }
 
-    res.status(mapImageErrorStatus(image.errorCode)).json({
-      error: image.message || 'Could not generate image.',
-      code: image.errorCode || 'IMAGE_GENERATION_FAILED',
-      image,
-    });
-  });
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(mapImageErrorStatus(image.errorCode)).json({
+        error: image.message || 'Could not generate image.',
+        code: image.errorCode || 'IMAGE_GENERATION_FAILED',
+        image,
+      });
+    })
+  );
 
   app.post('/api/ai/website/preview', (req, res) => {
     const indexHtml = typeof req.body?.indexHtml === 'string' ? req.body.indexHtml : '';
@@ -639,6 +715,7 @@ async function startServer() {
         res.end();
         return;
       }
+      res.setHeader('Cache-Control', 'no-store');
       const errObj = (err && typeof err === 'object' ? err : {}) as {
         type?: string;
         status?: number;
@@ -685,9 +762,18 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    const indexPath = path.join(distDir, 'index.html');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      if (!fs.existsSync(indexPath)) {
+        res.status(503).type('text/plain').send('PakMind.Ai is starting up. Please refresh in a moment.');
+        return;
+      }
+      res.sendFile(indexPath, (err) => {
+        if (err && !res.headersSent) {
+          res.status(503).type('text/plain').send('PakMind.Ai is temporarily busy. Please refresh.');
+        }
+      });
     });
   }
 
@@ -696,4 +782,15 @@ async function startServer() {
   });
 }
 
-startServer();
+process.on('unhandledRejection', (reason) => {
+  console.error('PakMind.Ai unhandled promise rejection:', reason instanceof Error ? reason.message : reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('PakMind.Ai uncaught exception:', err.message);
+});
+
+startServer().catch((err) => {
+  console.error('PakMind.Ai server failed to start:', err instanceof Error ? err.message : err);
+  process.exit(1);
+});

@@ -285,9 +285,14 @@ function isAllowedOrigin(origin: string, request: Request, requestUrl: URL, env:
 function buildCorsHeaders(request: Request, env: Env): Headers {
   const headers = new Headers();
   const origin = request.headers.get('Origin');
-  const requestUrl = new URL(request.url);
+  let requestUrl: URL | null = null;
+  try {
+    requestUrl = new URL(request.url);
+  } catch {
+    requestUrl = null;
+  }
 
-  if (origin && isAllowedOrigin(origin, request, requestUrl, env)) {
+  if (origin && requestUrl && isAllowedOrigin(origin, request, requestUrl, env)) {
     headers.set('Access-Control-Allow-Origin', origin);
     headers.set('Access-Control-Allow-Credentials', 'true');
     headers.set('Vary', 'Origin');
@@ -308,6 +313,9 @@ function jsonResponse(
 ): Response {
   const headers = new Headers(corsHeaders);
   headers.set('Content-Type', 'application/json; charset=utf-8');
+  if (status >= 400 && !headers.has('Cache-Control')) {
+    headers.set('Cache-Control', 'no-store');
+  }
   if (extraHeaders) {
     for (const [k, v] of Object.entries(extraHeaders)) {
       headers.set(k, v);
@@ -433,7 +441,17 @@ async function parseConversePayload(request: Request): Promise<
         };
       }
 
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      let bytes: Uint8Array;
+      try {
+        bytes = new Uint8Array(await file.arrayBuffer());
+      } catch {
+        return {
+          ok: false,
+          status: 413,
+          error:
+            'Could not load this file into Worker memory. Large files near 25 MB may exceed Cloudflare Worker limits—try compressing the PDF.',
+        };
+      }
       const validation = validateAttachmentUpload({
         filename: file.name || '',
         mimeType: file.type || '',
@@ -575,7 +593,16 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     if (method !== 'GET' && method !== 'HEAD') {
       return methodNotAllowed(['GET', 'HEAD'], corsHeaders);
     }
-    const hasGeminiKey = hasConfiguredGeminiKey(env);
+    let hasGeminiKey = false;
+    let imageConnected = false;
+    let webSearch = false;
+    try {
+      hasGeminiKey = hasConfiguredGeminiKey(env);
+      imageConnected = imageProvider.isConnected(env);
+      webSearch = isWebSearchEnabled(env);
+    } catch (err) {
+      console.error('PakMind.Ai Worker health warning:', err instanceof Error ? err.message : err);
+    }
     return jsonResponse(
       {
         ok: true,
@@ -587,16 +614,17 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
           code: hasGeminiKey,
           writer: hasGeminiKey,
           pdf: hasGeminiKey,
-          image: imageProvider.isConnected(env),
+          image: imageConnected,
           imageModel: imageProvider.model,
-          webSearch: isWebSearchEnabled(env),
+          webSearch,
         },
         storage: {
           accounts: Boolean(env.EMBRIX_KV),
         },
       },
       200,
-      corsHeaders
+      corsHeaders,
+      { 'Cache-Control': 'no-store' }
     );
   }
 
@@ -653,6 +681,14 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     const abortController = new AbortController();
     const onRequestAbort = () => abortController.abort();
     request.signal.addEventListener('abort', onRequestAbort, { once: true });
+    let heartbeat: ReturnType<typeof setInterval> | null = null;
+
+    const clearHeartbeat = () => {
+      if (heartbeat !== null) {
+        clearInterval(heartbeat);
+        heartbeat = null;
+      }
+    };
 
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
@@ -674,7 +710,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         // Open stream immediately so proxies & mobile browsers do not time out while waiting for first token
         safeEnqueue(': connected\n\n');
 
-        const heartbeat = setInterval(() => {
+        heartbeat = setInterval(() => {
           safeEnqueue(': keepalive\n\n');
         }, 12_000);
 
@@ -704,7 +740,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
             });
           }
         } finally {
-          clearInterval(heartbeat);
+          clearHeartbeat();
           request.signal.removeEventListener('abort', onRequestAbort);
           closed = true;
           try {
@@ -715,6 +751,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         }
       },
       cancel() {
+        clearHeartbeat();
         abortController.abort();
         request.signal.removeEventListener('abort', onRequestAbort);
       },
@@ -767,20 +804,32 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       );
     }
 
-    const image = await imageProvider.generate({ prompt, style, aspectRatio }, env);
-    if (image.connected && image.imageDataUrl) {
-      return jsonResponse({ image }, 200, corsHeaders);
-    }
+    try {
+      const image = await imageProvider.generate({ prompt, style, aspectRatio }, env);
+      if (image.connected && image.imageDataUrl) {
+        return jsonResponse({ image }, 200, corsHeaders);
+      }
 
-    return jsonResponse(
-      {
-        error: image.message || 'Could not generate image.',
-        code: image.errorCode || 'IMAGE_GENERATION_FAILED',
-        image,
-      },
-      mapImageErrorStatus(image.errorCode),
-      corsHeaders
-    );
+      return jsonResponse(
+        {
+          error: image.message || 'Could not generate image.',
+          code: image.errorCode || 'IMAGE_GENERATION_FAILED',
+          image,
+        },
+        mapImageErrorStatus(image.errorCode),
+        corsHeaders
+      );
+    } catch (err) {
+      const normalized = normalizeAiError(err);
+      return jsonResponse(
+        {
+          error: normalized.message,
+          code: normalized.code,
+        },
+        normalized.status,
+        corsHeaders
+      );
+    }
   }
 
   // --- Website Preview Assembler ---
@@ -813,8 +862,15 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     if (method !== 'GET' && method !== 'HEAD') {
       return methodNotAllowed(['GET', 'HEAD'], corsHeaders);
     }
-    const user = await extractAuthUser(request, env);
-    return jsonResponse({ user: user ? toPublicUser(user) : null }, 200, corsHeaders);
+    try {
+      const user = await extractAuthUser(request, env);
+      return jsonResponse({ user: user ? toPublicUser(user) : null }, 200, corsHeaders, {
+        'Cache-Control': 'no-store',
+      });
+    } catch (err) {
+      console.error('PakMind.Ai Worker auth/me warning:', err instanceof Error ? err.message : err);
+      return jsonResponse({ user: null }, 200, corsHeaders, { 'Cache-Control': 'no-store' });
+    }
   }
 
   if (pathname === '/api/auth/signout') {
@@ -1120,7 +1176,19 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
 
 export default {
   async fetch(request: Request, env: Env, _ctx: ExecutionContextLike): Promise<Response> {
-    const url = new URL(request.url);
+    let url: URL;
+    try {
+      url = new URL(request.url);
+    } catch {
+      return new Response(
+        JSON.stringify({ error: 'Invalid request URL.', code: 'BAD_URL' }),
+        {
+          status: 400,
+          headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+        }
+      );
+    }
+
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       try {
         return await handleApiRequest(request, env);
@@ -1137,6 +1205,35 @@ export default {
         );
       }
     }
-    return env.ASSETS.fetch(request);
+
+    try {
+      if (!env?.ASSETS || typeof env.ASSETS.fetch !== 'function') {
+        throw new Error('ASSETS binding unavailable');
+      }
+      return await env.ASSETS.fetch(request);
+    } catch (err) {
+      console.error('PakMind.Ai Worker asset fetch error:', err instanceof Error ? err.message : err);
+      const accept = request.headers.get('Accept') || '';
+      const isNavigation = request.method === 'GET' && accept.includes('text/html');
+      if (isNavigation && env?.ASSETS && typeof env.ASSETS.fetch === 'function') {
+        try {
+          return await env.ASSETS.fetch(new Request(new URL('/index.html', url.origin), { method: 'GET' }));
+        } catch {
+          // fall through to clean 503 response
+        }
+      }
+      return new Response(
+        isNavigation
+          ? '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PakMind.Ai</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#020806;color:#ecfdf5;font-family:system-ui,sans-serif;padding:24px;text-align:center}.card{max-width:420px;border:1px solid rgba(0,201,130,.28);background:#06150f;border-radius:20px;padding:28px}button{margin-top:16px;background:#00c982;color:#020806;border:0;border-radius:12px;padding:10px 20px;font-weight:600;cursor:pointer}</style></head><body><div class="card"><h2>PakMind.Ai is temporarily busy</h2><p>Please wait a few seconds and refresh this page.</p><button onclick="location.reload()">Refresh</button></div></body></html>'
+          : 'PakMind.Ai is temporarily unavailable. Please try again shortly.',
+        {
+          status: 503,
+          headers: {
+            'Content-Type': isNavigation ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+          },
+        }
+      );
+    }
   },
 };
