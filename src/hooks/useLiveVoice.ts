@@ -84,9 +84,12 @@ export function useLiveVoice(): LiveVoiceController {
   const turnCompleteRef = useRef(false);
   const reconnectAttemptsRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
+  const connectTimerRef = useRef<number | null>(null);
   const pingTimerRef = useRef<number | null>(null);
   const durationTimerRef = useRef<number | null>(null);
   const thinkingFallbackTimerRef = useRef<number | null>(null);
+  const transcriptTimerRef = useRef<number | null>(null);
+  const sessionGenRef = useRef(0);
   const userSpokeRecentlyRef = useRef(false);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -116,6 +119,10 @@ export function useLiveVoice(): LiveVoiceController {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
+    if (connectTimerRef.current !== null) {
+      window.clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+    }
     if (pingTimerRef.current !== null) {
       window.clearInterval(pingTimerRef.current);
       pingTimerRef.current = null;
@@ -123,6 +130,10 @@ export function useLiveVoice(): LiveVoiceController {
     if (thinkingFallbackTimerRef.current !== null) {
       window.clearTimeout(thinkingFallbackTimerRef.current);
       thinkingFallbackTimerRef.current = null;
+    }
+    if (transcriptTimerRef.current !== null) {
+      window.clearTimeout(transcriptTimerRef.current);
+      transcriptTimerRef.current = null;
     }
   }, []);
 
@@ -376,22 +387,14 @@ export function useLiveVoice(): LiveVoiceController {
     }
   }, [setPhaseSafe]);
 
-  const setupAudioPipeline = useCallback(async (existingStream?: MediaStream) => {
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      throw new Error('Microphone access is not available in this browser.');
+  const setupAudioPipeline = useCallback(async (existingStream: MediaStream, gen: number) => {
+    const isStale = () => manualStopRef.current || sessionGenRef.current !== gen;
+    if (isStale()) {
+      for (const track of existingStream.getTracks()) track.stop();
+      return;
     }
 
-    const stream =
-      existingStream ||
-      (await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1,
-        },
-      }));
-    mediaStreamRef.current = stream;
+    mediaStreamRef.current = existingStream;
 
     const AudioCtx =
       window.AudioContext ||
@@ -422,6 +425,11 @@ export function useLiveVoice(): LiveVoiceController {
       outputCtx.state === 'suspended' ? outputCtx.resume().catch(() => undefined) : Promise.resolve(),
     ]);
 
+    if (isStale()) {
+      teardownAudio();
+      return;
+    }
+
     const outputAnalyser = outputCtx.createAnalyser();
     outputAnalyser.fftSize = 256;
     outputAnalyser.smoothingTimeConstant = 0.78;
@@ -433,7 +441,7 @@ export function useLiveVoice(): LiveVoiceController {
     outputGainRef.current = outputGain;
     nextStartTimeRef.current = outputCtx.currentTime;
 
-    const source = inputCtx.createMediaStreamSource(stream);
+    const source = inputCtx.createMediaStreamSource(existingStream);
     inputSourceRef.current = source;
 
     const inputAnalyser = inputCtx.createAnalyser();
@@ -450,13 +458,23 @@ export function useLiveVoice(): LiveVoiceController {
 
     let workletReady = false;
     if (typeof AudioWorkletNode !== 'undefined' && inputCtx.audioWorklet) {
+      let localUrl: string | null = null;
       try {
         const blob = new Blob([WORKLET_CODE], { type: 'application/javascript' });
-        const url = URL.createObjectURL(blob);
-        workletUrlRef.current = url;
-        await inputCtx.audioWorklet.addModule(url);
+        localUrl = URL.createObjectURL(blob);
+        workletUrlRef.current = localUrl;
+        await inputCtx.audioWorklet.addModule(localUrl);
+        if (isStale()) {
+          if (localUrl && workletUrlRef.current === localUrl) {
+            URL.revokeObjectURL(localUrl);
+            workletUrlRef.current = null;
+          }
+          teardownAudio();
+          return;
+        }
         const node = new AudioWorkletNode(inputCtx, 'pakmind-pcm-processor');
         node.port.onmessage = (event: MessageEvent<Float32Array>) => {
+          if (isStale()) return;
           if (event.data instanceof Float32Array) {
             flushAudioChunk(event.data, inputCtx.sampleRate);
           }
@@ -466,20 +484,30 @@ export function useLiveVoice(): LiveVoiceController {
         workletNodeRef.current = node;
         workletReady = true;
       } catch {
+        if (localUrl && workletUrlRef.current === localUrl) {
+          URL.revokeObjectURL(localUrl);
+          workletUrlRef.current = null;
+        }
         workletReady = false;
       }
+    }
+
+    if (isStale()) {
+      teardownAudio();
+      return;
     }
 
     if (!workletReady) {
       const processor = inputCtx.createScriptProcessor(2048, 1, 1);
       processor.onaudioprocess = (event: AudioProcessingEvent) => {
+        if (isStale()) return;
         flushAudioChunk(event.inputBuffer.getChannelData(0), inputCtx.sampleRate);
       };
       source.connect(processor);
       processor.connect(muteSink);
       scriptNodeRef.current = processor;
     }
-  }, [flushAudioChunk]);
+  }, [flushAudioChunk, teardownAudio]);
 
   const openWebSocketRef = useRef<((isReconnect: boolean) => void) | null>(null);
 
@@ -502,14 +530,29 @@ export function useLiveVoice(): LiveVoiceController {
 
       wsRef.current = socket;
 
+      if (connectTimerRef.current !== null) {
+        window.clearTimeout(connectTimerRef.current);
+      }
+      connectTimerRef.current = window.setTimeout(() => {
+        connectTimerRef.current = null;
+        if (wsRef.current === socket && !isReadyRef.current && !manualStopRef.current) {
+          try {
+            socket.close(4000, 'Connect timeout');
+          } catch {
+            // ignore
+          }
+        }
+      }, 15_000);
+
       socket.onopen = () => {
+        if (wsRef.current !== socket) return;
         if (pingTimerRef.current !== null) {
           window.clearInterval(pingTimerRef.current);
         }
         pingTimerRef.current = window.setInterval(() => {
-          if (wsRef.current?.readyState === WebSocket.OPEN) {
+          if (wsRef.current === socket && socket.readyState === WebSocket.OPEN) {
             try {
-              wsRef.current.send(JSON.stringify({ type: 'ping' }));
+              socket.send(JSON.stringify({ type: 'ping' }));
             } catch {
               // ignore
             }
@@ -518,7 +561,7 @@ export function useLiveVoice(): LiveVoiceController {
       };
 
       socket.onmessage = (event) => {
-        if (manualStopRef.current) return;
+        if (wsRef.current !== socket || manualStopRef.current) return;
         let msg: ServerEvent;
         try {
           msg = JSON.parse(String(event.data)) as ServerEvent;
@@ -528,6 +571,10 @@ export function useLiveVoice(): LiveVoiceController {
 
         switch (msg.type) {
           case 'ready':
+            if (connectTimerRef.current !== null) {
+              window.clearTimeout(connectTimerRef.current);
+              connectTimerRef.current = null;
+            }
             isReadyRef.current = true;
             reconnectAttemptsRef.current = 0;
             setReconnectAttempt(0);
@@ -591,8 +638,16 @@ export function useLiveVoice(): LiveVoiceController {
               setPhaseSafe('listening');
             }
             // Prepare clean transcripts for next conversational turn on the next user utterance
-            window.setTimeout(() => {
-              if (activeSourcesRef.current.size === 0 && turnCompleteRef.current) {
+            if (transcriptTimerRef.current !== null) {
+              window.clearTimeout(transcriptTimerRef.current);
+            }
+            transcriptTimerRef.current = window.setTimeout(() => {
+              transcriptTimerRef.current = null;
+              if (
+                !manualStopRef.current &&
+                activeSourcesRef.current.size === 0 &&
+                turnCompleteRef.current
+              ) {
                 setUserTranscript('');
               }
             }, 2200);
@@ -620,7 +675,12 @@ export function useLiveVoice(): LiveVoiceController {
       };
 
       socket.onclose = () => {
+        if (wsRef.current !== socket) return;
         isReadyRef.current = false;
+        if (connectTimerRef.current !== null) {
+          window.clearTimeout(connectTimerRef.current);
+          connectTimerRef.current = null;
+        }
         if (pingTimerRef.current !== null) {
           window.clearInterval(pingTimerRef.current);
           pingTimerRef.current = null;
@@ -655,6 +715,7 @@ export function useLiveVoice(): LiveVoiceController {
   }, [openWebSocket]);
 
   const endSession = useCallback(() => {
+    sessionGenRef.current += 1;
     manualStopRef.current = true;
     fatalErrorRef.current = false;
     reconnectAttemptsRef.current = 0;
@@ -673,6 +734,8 @@ export function useLiveVoice(): LiveVoiceController {
   }, [clearDurationTimer, clearTimers, closeSocket, setPhaseSafe, teardownAudio]);
 
   const startSession = useCallback(async () => {
+    const gen = sessionGenRef.current + 1;
+    sessionGenRef.current = gen;
     manualStopRef.current = false;
     fatalErrorRef.current = false;
     reconnectAttemptsRef.current = 0;
@@ -709,6 +772,7 @@ export function useLiveVoice(): LiveVoiceController {
         },
       });
     } catch (err) {
+      if (sessionGenRef.current !== gen || manualStopRef.current) return;
       const domName = err && typeof err === 'object' && 'name' in err ? String(err.name) : '';
       if (domName === 'NotAllowedError' || domName === 'PermissionDeniedError') {
         setError(
@@ -728,7 +792,7 @@ export function useLiveVoice(): LiveVoiceController {
       return;
     }
 
-    if (manualStopRef.current) {
+    if (manualStopRef.current || sessionGenRef.current !== gen) {
       for (const track of stream.getTracks()) track.stop();
       return;
     }
@@ -741,21 +805,27 @@ export function useLiveVoice(): LiveVoiceController {
     openWebSocket(false);
 
     try {
-      await setupAudioPipeline(stream);
+      await setupAudioPipeline(stream, gen);
     } catch (err) {
+      if (sessionGenRef.current !== gen || manualStopRef.current) {
+        teardownAudio();
+        return;
+      }
       setError(
         err instanceof Error && err.message
           ? err.message
           : 'Could not initialize audio streaming.'
       );
       fatalErrorRef.current = true;
+      clearTimers();
+      clearDurationTimer();
       closeSocket(true);
       setPhaseSafe('error');
       teardownAudio();
       return;
     }
 
-    if (manualStopRef.current) {
+    if (manualStopRef.current || sessionGenRef.current !== gen) {
       closeSocket(true);
       teardownAudio();
     }
@@ -795,6 +865,7 @@ export function useLiveVoice(): LiveVoiceController {
   // Ensure complete cleanup when unmounted
   useEffect(() => {
     return () => {
+      sessionGenRef.current += 1;
       manualStopRef.current = true;
       clearTimers();
       clearDurationTimer();

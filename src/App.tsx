@@ -121,6 +121,15 @@ async function createImagePreviewDataUrl(file: File): Promise<string | undefined
   return new Promise((resolve) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
+    let settled = false;
+    const finish = (result: string | undefined) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      URL.revokeObjectURL(objectUrl);
+      resolve(result);
+    };
+    const timer = window.setTimeout(() => finish(undefined), 10_000);
     img.onload = () => {
       try {
         const maxSide = 640;
@@ -130,21 +139,16 @@ async function createImagePreviewDataUrl(file: File): Promise<string | undefined
         canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(undefined);
+          finish(undefined);
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.78));
+        finish(canvas.toDataURL('image/jpeg', 0.78));
       } catch {
-        resolve(undefined);
-      } finally {
-        URL.revokeObjectURL(objectUrl);
+        finish(undefined);
       }
     };
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      resolve(undefined);
-    };
+    img.onerror = () => finish(undefined);
     img.src = objectUrl;
   });
 }
@@ -215,20 +219,64 @@ export default function App() {
     conversations.find((c) => c.id === activeConversationId) || null;
   const activeMessages = activeConversation?.messages || [];
 
-  const syncToGuestStorage = useCallback(
-    (nextList: Conversation[], currentUser: UserProfile | null) => {
-      if (!currentUser) {
-        saveLocalConversations(nextList);
+  const didMountPersistRef = useRef(false);
+  const pendingPersistRef = useRef(false);
+
+  const markGuestDirty = useCallback(() => {
+    if (!userRef.current) {
+      pendingPersistRef.current = true;
+    }
+  }, []);
+
+  // Debounce guest localStorage serialization so heavy base64 chats never block React renders or streaming
+  useEffect(() => {
+    if (!didMountPersistRef.current) {
+      didMountPersistRef.current = true;
+      return undefined;
+    }
+    if (user || !pendingPersistRef.current) return undefined;
+    const timer = window.setTimeout(() => {
+      if (pendingPersistRef.current && !userRef.current) {
+        pendingPersistRef.current = false;
+        saveLocalConversations(conversationsRef.current);
       }
-    },
-    []
-  );
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [conversations, user]);
+
+  useEffect(() => {
+    const flushGuestStorage = () => {
+      if (pendingPersistRef.current && !userRef.current) {
+        pendingPersistRef.current = false;
+        saveLocalConversations(conversationsRef.current);
+      }
+    };
+    window.addEventListener('pagehide', flushGuestStorage);
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushGuestStorage();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushGuestStorage);
+      document.removeEventListener('visibilitychange', onVisibility);
+      flushGuestStorage();
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
+    let syncController: AbortController | null = null;
+    let onlineTimer: number | null = null;
+
     const syncBackend = async () => {
-      const [healthRes, meRes] = await Promise.allSettled([fetchHealth(), fetchCurrentUser()]);
-      if (!active) return;
+      syncController?.abort();
+      const controller = new AbortController();
+      syncController = controller;
+      const [healthRes, meRes] = await Promise.allSettled([
+        fetchHealth(controller.signal),
+        fetchCurrentUser(controller.signal),
+      ]);
+      if (!active || controller.signal.aborted) return;
       if (healthRes.status === 'fulfilled') {
         setCapabilities(healthRes.value.capabilities);
       }
@@ -237,7 +285,10 @@ export default function App() {
         if (meRes.value.user) {
           try {
             const res = await listConversations();
-            if (active) setConversations(res.conversations);
+            if (active && !controller.signal.aborted) {
+              pendingPersistRef.current = false;
+              setConversations(res.conversations);
+            }
           } catch {
             // keep guest local conversations
           }
@@ -247,12 +298,23 @@ export default function App() {
 
     void syncBackend();
     const onOnline = () => {
-      void syncBackend();
+      if (onlineTimer !== null) window.clearTimeout(onlineTimer);
+      onlineTimer = window.setTimeout(() => {
+        onlineTimer = null;
+        void syncBackend();
+      }, 300);
     };
     window.addEventListener('online', onOnline);
+    const controllers = abortControllersRef.current;
     return () => {
       active = false;
+      syncController?.abort();
+      if (onlineTimer !== null) window.clearTimeout(onlineTimer);
       window.removeEventListener('online', onOnline);
+      for (const ctrl of controllers.values()) {
+        ctrl.abort();
+      }
+      controllers.clear();
     };
   }, []);
 
@@ -415,6 +477,7 @@ export default function App() {
               updatedAt: new Date().toISOString(),
             };
 
+            markGuestDirty();
             setConversations((prev) => {
               const latest = prev.find((c) => c.id === targetConvId);
               const mergedMessages = finalConv.messages.map((msg) => {
@@ -433,9 +496,7 @@ export default function App() {
               });
               const mergedFinal: Conversation = { ...finalConv, messages: mergedMessages };
               const filtered = prev.filter((c) => c.id !== targetConvId);
-              const next = [mergedFinal, ...filtered];
-              syncToGuestStorage(next, latestUser);
-              return next;
+              return [mergedFinal, ...filtered];
             });
 
             await persistConversation(finalConv, latestUser);
@@ -467,11 +528,10 @@ export default function App() {
             ],
             updatedAt: new Date().toISOString(),
           };
+          markGuestDirty();
           setConversations((prev) => {
             const filtered = prev.filter((c) => c.id !== targetConvId);
-            const next = [partialConv, ...filtered];
-            syncToGuestStorage(next, userRef.current);
-            return next;
+            return [partialConv, ...filtered];
           });
           await persistConversation(partialConv, userRef.current);
         }
@@ -494,11 +554,10 @@ export default function App() {
           ],
           updatedAt: new Date().toISOString(),
         };
+        markGuestDirty();
         setConversations((prev) => {
           const filtered = prev.filter((c) => c.id !== targetConvId);
-          const next = [partialConv, ...filtered];
-          syncToGuestStorage(next, userRef.current);
-          return next;
+          return [partialConv, ...filtered];
         });
         await persistConversation(partialConv, userRef.current);
       } else if (addedStreamBubble) {
@@ -569,16 +628,16 @@ export default function App() {
         };
 
     // Immediately show user's message and start streaming request without blocking on preview encoding
+    markGuestDirty();
     setConversations((prev) => {
       const filtered = prev.filter((c) => c.id !== targetConvId);
-      const next = [baseConv, ...filtered];
-      syncToGuestStorage(next, user);
-      return next;
+      return [baseConv, ...filtered];
     });
 
     if (attachedFile && imageUpload) {
       void createImagePreviewDataUrl(attachedFile).then((previewDataUrl) => {
         if (!previewDataUrl) return;
+        markGuestDirty();
         setConversations((prev) =>
           prev.map((c) =>
             c.id === targetConvId
@@ -647,11 +706,10 @@ export default function App() {
           updatedAt: now,
         };
 
+    markGuestDirty();
     setConversations((prev) => {
       const filtered = prev.filter((c) => c.id !== targetConvId);
-      const next = [baseConv, ...filtered];
-      syncToGuestStorage(next, userRef.current);
-      return next;
+      return [baseConv, ...filtered];
     });
 
     try {
@@ -682,11 +740,10 @@ export default function App() {
         updatedAt: new Date().toISOString(),
       };
 
+      markGuestDirty();
       setConversations((prev) => {
         const filtered = prev.filter((c) => c.id !== targetConvId);
-        const next = [finalConv, ...filtered];
-        syncToGuestStorage(next, userRef.current);
-        return next;
+        return [finalConv, ...filtered];
       });
       await persistConversation(finalConv, userRef.current);
     } catch (err) {
@@ -722,11 +779,8 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    setConversations((prev) => {
-      const next = prev.map((c) => (c.id === current.id ? trimmedConv : c));
-      syncToGuestStorage(next, user);
-      return next;
-    });
+    markGuestDirty();
+    setConversations((prev) => prev.map((c) => (c.id === current.id ? trimmedConv : c)));
 
     const lastMsg = msgs[msgs.length - 1];
     const retryAttachment = lastMsg?.attachment
@@ -753,23 +807,19 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    setConversations((prev) => {
-      const next = prev.map((c) => (c.id === current.id ? updatedConv : c));
-      syncToGuestStorage(next, user);
-      return next;
-    });
+    markGuestDirty();
+    setConversations((prev) => prev.map((c) => (c.id === current.id ? updatedConv : c)));
 
     await runAssistantForThread(current.id, updatedConv);
   };
 
   const handleRenameConversation = async (id: string, title: string) => {
-    setConversations((prev) => {
-      const next = prev.map((c) =>
+    markGuestDirty();
+    setConversations((prev) =>
+      prev.map((c) =>
         c.id === id ? { ...c, title, updatedAt: new Date().toISOString() } : c
-      );
-      syncToGuestStorage(next, user);
-      return next;
-    });
+      )
+    );
     if (user) {
       await patchConversation(id, { title }).catch(() => undefined);
     }
@@ -780,22 +830,18 @@ export default function App() {
     if (!target) return;
     const nextSaved = !target.saved;
 
-    setConversations((prev) => {
-      const next = prev.map((c) => (c.id === id ? { ...c, saved: nextSaved } : c));
-      syncToGuestStorage(next, user);
-      return next;
-    });
+    markGuestDirty();
+    setConversations((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, saved: nextSaved } : c))
+    );
     if (user) {
       await patchConversation(id, { saved: nextSaved }).catch(() => undefined);
     }
   };
 
   const handleDeleteConversation = async (id: string) => {
-    setConversations((prev) => {
-      const next = prev.filter((c) => c.id !== id);
-      syncToGuestStorage(next, user);
-      return next;
-    });
+    markGuestDirty();
+    setConversations((prev) => prev.filter((c) => c.id !== id));
     lastAttachmentRef.current.delete(id);
     if (id === activeConversationId) {
       setActiveConversationId(createFreshDraftId());
@@ -828,6 +874,7 @@ export default function App() {
   };
 
   const handleClearLocal = () => {
+    pendingPersistRef.current = false;
     setConversations([]);
     saveLocalConversations([]);
     setActiveConversationId(createFreshDraftId());

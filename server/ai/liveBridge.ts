@@ -116,12 +116,17 @@ export function attachLiveWebSocketServer(server: HttpServer, allowedOrigins: st
       let closed = false;
       let session: Awaited<ReturnType<typeof liveAi.live.connect>> | null = null;
       let maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
+      let setupTimer: ReturnType<typeof setTimeout> | null = null;
       let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
       let awaitingPong = false;
 
       const cleanup = () => {
         if (closed) return;
         closed = true;
+        if (setupTimer) {
+          clearTimeout(setupTimer);
+          setupTimer = null;
+        }
         if (maxDurationTimer) {
           clearTimeout(maxDurationTimer);
           maxDurationTimer = null;
@@ -153,6 +158,17 @@ export function attachLiveWebSocketServer(server: HttpServer, allowedOrigins: st
       clientWs.on('pong', () => {
         awaitingPong = false;
       });
+
+      setupTimer = setTimeout(() => {
+        setupTimer = null;
+        safeSendJson(clientWs, {
+          type: 'error',
+          code: 'LIVE_SETUP_TIMEOUT',
+          message: 'Live Voice took too long to connect. Please try again.',
+          fatal: false,
+        });
+        cleanup();
+      }, 15_000);
 
       keepaliveTimer = setInterval(() => {
         if (clientWs.readyState !== WebSocket.OPEN) {
@@ -197,6 +213,10 @@ export function attachLiveWebSocketServer(server: HttpServer, allowedOrigins: st
           },
           callbacks: {
             onopen: () => {
+              if (setupTimer) {
+                clearTimeout(setupTimer);
+                setupTimer = null;
+              }
               if (!closed) {
                 safeSendJson(clientWs, { type: 'ready', voice: voiceName, model: LIVE_MODEL });
               }

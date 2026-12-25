@@ -9,6 +9,7 @@ import {
   LIVE_INPUT_MIME,
   LIVE_MAX_CLIENT_MESSAGE_BYTES,
   LIVE_MODEL,
+  LIVE_SESSION_MAX_DURATION_MS,
   LIVE_SYSTEM_INSTRUCTION,
   classifyLiveError,
   isAllowedLiveOrigin,
@@ -696,12 +697,15 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     )}`;
 
     let upstreamResponse: Response & { webSocket?: CfWebSocketLike };
+    const handshakeAbort = new AbortController();
+    const handshakeTimer = setTimeout(() => handshakeAbort.abort(), 15_000);
     try {
       upstreamResponse = (await fetch(upstreamUrl, {
         headers: {
           Upgrade: 'websocket',
           'User-Agent': 'aistudio-build',
         },
+        signal: handshakeAbort.signal,
       })) as Response & { webSocket?: CfWebSocketLike };
     } catch {
       return jsonResponse(
@@ -709,10 +713,13 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         502,
         corsHeaders
       );
+    } finally {
+      clearTimeout(handshakeTimer);
     }
 
     const upstreamWs = upstreamResponse.webSocket;
-    if (!upstreamWs) {
+    if (upstreamResponse.status !== 101 || !upstreamWs) {
+      await upstreamResponse.body?.cancel().catch(() => undefined);
       return jsonResponse(
         {
           error: 'Gemini Live WebSocket handshake failed. Verify your GEMINI_API_KEY secret.',
@@ -730,7 +737,27 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     upstreamWs.accept();
 
     const decoder = new TextDecoder();
+    const LIVE_SETUP_TIMEOUT_MS = 15_000;
+    const LIVE_IDLE_TIMEOUT_MS = 5 * 60_000;
     let closed = false;
+    let setupTimer: ReturnType<typeof setTimeout> | null = null;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearLiveTimers = () => {
+      if (setupTimer !== null) {
+        clearTimeout(setupTimer);
+        setupTimer = null;
+      }
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      if (maxDurationTimer !== null) {
+        clearTimeout(maxDurationTimer);
+        maxDurationTimer = null;
+      }
+    };
 
     const sendClient = (payload: Record<string, unknown>) => {
       if (closed) return;
@@ -738,12 +765,14 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         serverWs.send(JSON.stringify(payload));
       } catch {
         closed = true;
+        clearLiveTimers();
       }
     };
 
     const closeBoth = (code = 1000, reason = 'Session ended') => {
       if (closed) return;
       closed = true;
+      clearLiveTimers();
       try {
         upstreamWs.close(code, reason);
       } catch {
@@ -756,17 +785,48 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       }
     };
 
-    upstreamWs.addEventListener('message', (event) => {
-      if (closed) return;
-      let text = '';
-      if (typeof event.data === 'string') {
-        text = event.data;
-      } else if (event.data instanceof ArrayBuffer) {
-        text = decoder.decode(event.data);
-      } else if (ArrayBuffer.isView(event.data)) {
-        text = decoder.decode(event.data);
+    const resetIdleTimer = () => {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
       }
-      if (!text) return;
+      idleTimer = setTimeout(() => {
+        sendClient({
+          type: 'error',
+          code: 'LIVE_IDLE_TIMEOUT',
+          message: 'Live Voice closed after being idle. Tap Live Voice to start again.',
+          fatal: true,
+        });
+        closeBoth(1000, 'Idle timeout');
+      }, LIVE_IDLE_TIMEOUT_MS);
+    };
+
+    setupTimer = setTimeout(() => {
+      setupTimer = null;
+      sendClient({
+        type: 'error',
+        code: 'LIVE_SETUP_TIMEOUT',
+        message: 'Live Voice took too long to connect. Please try again.',
+        fatal: false,
+      });
+      closeBoth(1011, 'Setup timeout');
+    }, LIVE_SETUP_TIMEOUT_MS);
+
+    maxDurationTimer = setTimeout(() => {
+      maxDurationTimer = null;
+      sendClient({
+        type: 'error',
+        code: 'SESSION_LIMIT',
+        message: 'Live Voice session reached the 30-minute limit. Tap Live Voice to start again.',
+        fatal: true,
+      });
+      closeBoth(1000, 'Session limit');
+    }, LIVE_SESSION_MAX_DURATION_MS);
+
+    resetIdleTimer();
+
+    const handleUpstreamText = (text: string) => {
+      if (closed || !text) return;
+      resetIdleTimer();
 
       let message: {
         setupComplete?: unknown;
@@ -788,6 +848,10 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       }
 
       if (message.setupComplete) {
+        if (setupTimer !== null) {
+          clearTimeout(setupTimer);
+          setupTimer = null;
+        }
         sendClient({ type: 'ready', voice: voiceName, model: LIVE_MODEL });
       }
 
@@ -819,6 +883,28 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       }
       if (content.turnComplete) {
         sendClient({ type: 'turnComplete' });
+      }
+    };
+
+    upstreamWs.addEventListener('message', (event) => {
+      if (closed) return;
+      if (typeof event.data === 'string') {
+        handleUpstreamText(event.data);
+      } else if (event.data instanceof ArrayBuffer) {
+        handleUpstreamText(decoder.decode(event.data));
+      } else if (ArrayBuffer.isView(event.data)) {
+        handleUpstreamText(decoder.decode(event.data));
+      } else if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+        void event.data
+          .arrayBuffer()
+          .then((buf) => {
+            if (!closed) {
+              handleUpstreamText(decoder.decode(buf));
+            }
+          })
+          .catch(() => {
+            // ignore malformed blob frame
+          });
       }
     });
 
@@ -854,6 +940,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       if (typeof event.data !== 'string' || event.data.length > LIVE_MAX_CLIENT_MESSAGE_BYTES) {
         return;
       }
+      resetIdleTimer();
       let parsed: { type?: unknown; data?: unknown; text?: unknown };
       try {
         parsed = JSON.parse(event.data);
@@ -980,16 +1067,25 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       );
     }
 
+    if (request.signal.aborted) {
+      return new Response(null, { status: 499, headers: corsHeaders });
+    }
+
     const encoder = new TextEncoder();
     const abortController = new AbortController();
     const onRequestAbort = () => abortController.abort();
     request.signal.addEventListener('abort', onRequestAbort, { once: true });
     let heartbeat: ReturnType<typeof setInterval> | null = null;
+    let maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const clearHeartbeat = () => {
+    const clearStreamTimers = () => {
       if (heartbeat !== null) {
         clearInterval(heartbeat);
         heartbeat = null;
+      }
+      if (maxDurationTimer !== null) {
+        clearTimeout(maxDurationTimer);
+        maxDurationTimer = null;
       }
     };
 
@@ -1002,6 +1098,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
             controller.enqueue(encoder.encode(chunk));
           } catch {
             closed = true;
+            clearStreamTimers();
             abortController.abort();
           }
         };
@@ -1016,6 +1113,18 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         heartbeat = setInterval(() => {
           safeEnqueue(': keepalive\n\n');
         }, 12_000);
+
+        maxDurationTimer = setTimeout(() => {
+          maxDurationTimer = null;
+          if (!closed) {
+            sendEvent('error', {
+              error: 'The response took too long to finish. Please try again.',
+              code: 'AI_TIMEOUT',
+              status: 504,
+            });
+            abortController.abort();
+          }
+        }, 180_000);
 
         try {
           await converseStream(
@@ -1043,7 +1152,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
             });
           }
         } finally {
-          clearHeartbeat();
+          clearStreamTimers();
           request.signal.removeEventListener('abort', onRequestAbort);
           closed = true;
           try {
@@ -1054,7 +1163,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         }
       },
       cancel() {
-        clearHeartbeat();
+        clearStreamTimers();
         abortController.abort();
         request.signal.removeEventListener('abort', onRequestAbort);
       },

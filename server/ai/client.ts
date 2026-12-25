@@ -434,6 +434,9 @@ export async function generateFastStream(
         firstTokenTimer = null;
       }
       options.signal?.removeEventListener('abort', onExternalAbort);
+      if (!attemptController.signal.aborted) {
+        attemptController.abort();
+      }
     }
   }
   throw normalizeAiError(lastErr);

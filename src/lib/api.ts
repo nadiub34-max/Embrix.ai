@@ -343,6 +343,7 @@ async function requestJson<T>(
 
       const contentType = (response.headers.get('content-type') || '').toLowerCase();
       if (!contentType.includes('application/json')) {
+        await response.body?.cancel().catch(() => undefined);
         throw new ApiClientError(
           'Server did not return JSON. Check that /api/* routes are handled by your backend or Cloudflare Worker.',
           { status: response.status, code: 'INVALID_API_RESPONSE', category: 'routing' }
@@ -373,15 +374,19 @@ async function requestJson<T>(
   );
 }
 
-export async function fetchHealth(): Promise<{ ok: boolean; capabilities: ToolCapabilityStatus }> {
-  return requestJson('/api/health', { cache: 'no-store' }, 10_000, {
+export async function fetchHealth(
+  signal?: AbortSignal
+): Promise<{ ok: boolean; capabilities: ToolCapabilityStatus }> {
+  return requestJson('/api/health', { cache: 'no-store', signal }, 10_000, {
     maxAttempts: MAX_RETRY_ATTEMPTS,
     allowQuotaRetry: false,
   });
 }
 
-export async function fetchCurrentUser(): Promise<{ user: UserProfile | null }> {
-  return requestJson('/api/auth/me', { cache: 'no-store' }, 10_000, {
+export async function fetchCurrentUser(
+  signal?: AbortSignal
+): Promise<{ user: UserProfile | null }> {
+  return requestJson('/api/auth/me', { cache: 'no-store', signal }, 10_000, {
     maxAttempts: 2,
     allowQuotaRetry: false,
   });
@@ -684,6 +689,8 @@ export async function streamConversationTurn(
             callbacks.onDone(direct);
             return;
           }
+        } else {
+          await response.body?.cancel().catch(() => undefined);
         }
         throw new ApiClientError(
           'Streaming endpoint did not return an event stream. Verify Cloudflare Worker routing for /api/ai/converse/stream.',
@@ -750,6 +757,7 @@ export async function streamConversationTurn(
         }
       };
 
+      let reachedEof = false;
       try {
         while (true) {
           if (Date.now() - streamStartedAt > STREAM_MAX_DURATION_MS) {
@@ -759,7 +767,10 @@ export async function streamConversationTurn(
             );
           }
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done) {
+            reachedEof = true;
+            break;
+          }
           buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
 
           let boundary = buffer.indexOf('\n\n');
@@ -782,6 +793,9 @@ export async function streamConversationTurn(
         if (err instanceof ApiClientError) throw err;
         throw classifyNetworkFailure(err, linked.didTimeout());
       } finally {
+        if (!reachedEof) {
+          await reader.cancel().catch(() => undefined);
+        }
         try {
           reader.releaseLock();
         } catch {
